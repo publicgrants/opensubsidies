@@ -3,7 +3,7 @@
 import * as React from "react";
 import {
   PanelRightClose,
-  ChevronLeft,
+  PanelRightOpen,
   Compass,
   Bookmark,
   Clock,
@@ -55,16 +55,19 @@ export function ResultsPanel() {
 
   return (
     <>
-      {/* Collapsed → a slim reopen tab on the right edge. */}
+      {/* Collapsed → a clear, labelled tab on the right edge to re-expand. */}
       {!resultsOpen && (
         <button
           type="button"
           onClick={() => setResultsOpen(true)}
-          aria-label="Open results"
-          title="Open results"
-          className="dash-floating absolute right-0 top-1/2 z-20 flex -translate-y-1/2 items-center rounded-l-lg border border-r-0 bg-background px-1 py-4"
+          aria-label={`Expand ${title} panel`}
+          title={`Expand ${title}`}
+          className="dash-floating absolute right-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-2 rounded-l-xl border border-r-0 bg-background px-2 py-3 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <ChevronLeft className="size-4" />
+          <PanelRightOpen className="size-4 shrink-0" />
+          <span className="text-[11px] font-medium [writing-mode:vertical-rl]">
+            {count != null ? `${count.toLocaleString()} results` : title}
+          </span>
         </button>
       )}
 

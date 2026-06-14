@@ -236,7 +236,8 @@ export const useGrantsStore = create<GrantsState>((set, get) => {
   viewMode: "split",
   metricMode: "schemes",
   isGrantsListExpanded: true,
-  resultsOpen: false,
+  // Start extended: the results column (table / leaderboard) is open by default.
+  resultsOpen: true,
   listScope: "all",
 
   panelView: "discover",
