@@ -42,7 +42,13 @@ export function MapControls() {
     userLocation,
     mapStyle,
     setMapStyle,
+    resultsOpen,
   } = useGrantsStore();
+
+  // The results drawer docks on the right; when it's open these right-edge
+  // clusters glide left (desktop) so they stay clear of it instead of hiding
+  // behind it. 396px = 380px drawer + 16px margin → a ~16px gap to its edge.
+  const glide = resultsOpen ? "sm:-translate-x-[396px]" : "";
 
   const handleZoomIn = () => setMapZoom(Math.min(mapZoom + 1, 18));
   const handleZoomOut = () => setMapZoom(Math.max(mapZoom - 1, 1.5));
@@ -106,7 +112,12 @@ export function MapControls() {
   return (
     <>
       {/* Top-right cluster: brand pill, layers, theme, AI connector link */}
-      <div className="absolute top-4 right-4 z-10 flex flex-col sm:flex-row items-center gap-2">
+      <div
+        className={cn(
+          "absolute top-4 right-4 z-10 flex flex-col sm:flex-row items-center gap-2 transition-transform duration-300 ease-out",
+          glide,
+        )}
+      >
         {/* Brand pill — minimalist, hidden on mobile */}
         <div className="hidden sm:flex items-center gap-2 rounded-full border bg-background px-3 py-1.5 dash-floating">
           <div className="flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -182,7 +193,12 @@ export function MapControls() {
       </div>
 
       {/* Bottom-right cluster: locate, world view, zoom */}
-      <div className="absolute bottom-4 right-4 z-10 flex flex-col gap-2">
+      <div
+        className={cn(
+          "absolute bottom-4 right-4 z-10 flex flex-col gap-2 transition-transform duration-300 ease-out",
+          glide,
+        )}
+      >
         <Button
           variant="outline"
           size="icon"

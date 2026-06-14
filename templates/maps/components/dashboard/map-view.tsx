@@ -95,6 +95,31 @@ const SUPRA_MARKERS: {
 ];
 const SUPRANATIONAL = new Set(SUPRA_MARKERS.map((m) => m.code));
 
+// The EU flag emoji (🇪🇺) degrades to the literal letters "EU" on Windows and any
+// browser lacking regional-indicator glyphs, so the marker never relies on it.
+// Instead we draw the flag inline: a blue field (#003399, 3:2) with a ring of 12
+// gold (#FFCC00) five-pointed stars. Built once at module load.
+const EU_FLAG_SVG = (() => {
+  // Unit 5-point star (outer radius 1, pointing up); placed via <use> + transform.
+  const STAR =
+    "M0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 " +
+    "-0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309Z";
+  const cx = 18, cy = 12, ring = 8, starR = 1.4; // viewBox 36×24, 12-star circle
+  let stars = "";
+  for (let i = 0; i < 12; i++) {
+    const a = ((-90 + i * 30) * Math.PI) / 180;
+    const x = (cx + ring * Math.cos(a)).toFixed(2);
+    const y = (cy + ring * Math.sin(a)).toFixed(2);
+    stars += `<use href="#eu-star" transform="translate(${x} ${y}) scale(${starR})"/>`;
+  }
+  return (
+    `<svg width="15" height="10" viewBox="0 0 36 24" aria-hidden="true" ` +
+    `style="display:block;flex:none;border-radius:2px">` +
+    `<defs><path id="eu-star" d="${STAR}" fill="#FFCC00"/></defs>` +
+    `<rect width="36" height="24" fill="#003399"/>${stars}</svg>`
+  );
+})();
+
 const MAP_STYLES = {
   light: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
   dark: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
@@ -716,7 +741,11 @@ export function MapView() {
           "border:1px solid rgba(255,255,255,0.55);border-radius:9999px;padding:3px 9px;" +
           "font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;" +
           "box-shadow:0 2px 6px rgba(0,0,0,0.35);";
-        el.innerHTML = `<span style="font-size:14px;line-height:1">${spec.emoji}</span><span class="supra-count"></span>`;
+        const icon =
+          spec.code === "EU"
+            ? EU_FLAG_SVG
+            : `<span style="font-size:14px;line-height:1">${spec.emoji}</span>`;
+        el.innerHTML = `${icon}<span class="supra-count"></span>`;
         el.addEventListener("click", () => supraClickRef.current(spec.code));
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([spec.at.lng, spec.at.lat])

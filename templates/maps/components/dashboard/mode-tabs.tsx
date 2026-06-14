@@ -16,7 +16,7 @@ const TABS: {
 }[] = [
   { id: "discover", label: "Find grants", short: "Grants", sub: "Discover", icon: Compass },
   { id: "received", label: "Money received", short: "Received", sub: "Inflow", icon: ArrowDownToLine },
-  { id: "awarded", label: "Money awarded", short: "Awarded", sub: "Outflow", icon: ArrowUpFromLine },
+  { id: "awarded", label: "Top funders", short: "Funders", sub: "Outflow", icon: ArrowUpFromLine },
 ];
 
 // Mobile bottom navigation for switching the three views. On desktop the switch

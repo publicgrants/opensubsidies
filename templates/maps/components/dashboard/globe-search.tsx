@@ -100,7 +100,7 @@ const INSTRUMENT_META: Record<InstrumentType, { label: string; icon: React.Compo
 };
 
 // The search-first hero: a floating, centered command bar. It owns the natural-
-// language search, the lens switch (Find grants / Money received / Money awarded)
+// language search, the lens switch (Find grants / Money received / Top funders)
 // and the active-filter chips. Filters themselves live in the offcanvas sidebar;
 // the chips here are the quick-access subset. Mounted on the home route only.
 //
@@ -150,10 +150,11 @@ export function GlobeSearch({ showModes = true }: { showModes?: boolean }) {
   return (
     <div
       className={cn(
-        // Centered over the map; shift right by ~half the drawer width when the
-        // drawer is open (desktop) so the bar stays centered in the visible map.
+        // Centered over the map; the results drawer docks on the right, so shift
+        // left by ~half the drawer width when it's open (desktop) to keep the bar
+        // centered in the visible map. (198px = half of 380px drawer + 16px margin.)
         "pointer-events-none absolute top-4 z-30 flex w-[min(92vw,560px)] -translate-x-1/2 flex-col items-center gap-2 transition-[left] duration-300",
-        resultsOpen ? "left-1/2 sm:left-[calc(50%+198px)]" : "left-1/2",
+        resultsOpen ? "left-1/2 sm:left-[calc(50%-198px)]" : "left-1/2",
       )}
     >
       {/* Command bar */}
