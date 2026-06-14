@@ -42,7 +42,7 @@ export function ResultsDrawer({ mode = "all" }: { mode?: PanelMode }) {
     if (isFunding) {
       return panelView === "received"
         ? { title: "Money received", Icon: ArrowDownToLine, count: null as number | null }
-        : { title: "Money awarded", Icon: ArrowUpFromLine, count: null as number | null };
+        : { title: "Top funders", Icon: ArrowUpFromLine, count: null as number | null };
     }
     if (mode === "favorites")
       return { title: panelConfig.favorites.title, Icon: Bookmark, count: savedIds.size };
@@ -54,12 +54,14 @@ export function ResultsDrawer({ mode = "all" }: { mode?: PanelMode }) {
   }, [isFunding, panelView, mode, savedIds, recentIds, metricMode, funders.length, total]);
 
   // Collapsed → a compact floating button that reopens the drawer. On mobile it
-  // sits bottom-left (above the lens nav) so it never overlaps the top search.
+  // sits bottom-left (above the lens nav) so it never overlaps the top search; on
+  // desktop it docks top-right (where the drawer expands from), tucked just below
+  // the map-control cluster (top-4 + ~44px row) so the two never overlap.
   if (!resultsOpen) {
     return (
       <Button
         variant="outline"
-        className="absolute bottom-20 left-4 z-20 h-11 gap-2 rounded-full bg-background! pl-3 pr-4 dash-floating sm:bottom-auto sm:top-4"
+        className="absolute bottom-20 left-4 z-20 h-11 gap-2 rounded-full bg-background! pl-3 pr-4 dash-floating sm:bottom-auto sm:left-auto sm:right-4 sm:top-[68px]"
         onClick={() => setResultsOpen(true)}
         aria-label="Open results"
       >
@@ -72,7 +74,7 @@ export function ResultsDrawer({ mode = "all" }: { mode?: PanelMode }) {
   }
 
   return (
-    <div className="absolute left-4 right-4 top-[76px] bottom-16 z-20 flex flex-col overflow-hidden rounded-2xl border bg-background dash-panel animate-in fade-in slide-in-from-left-2 duration-200 sm:right-auto sm:top-4 sm:bottom-4 sm:w-[380px]">
+    <div className="absolute left-4 right-4 top-[76px] bottom-16 z-20 flex flex-col overflow-hidden rounded-2xl border bg-background dash-panel animate-in fade-in slide-in-from-right-2 duration-200 sm:left-auto sm:right-4 sm:top-4 sm:bottom-4 sm:w-[380px]">
       {/* Header */}
       <div className="flex items-center gap-2 border-b px-3 py-2.5">
         <Icon className="size-4 shrink-0 text-muted-foreground" />
