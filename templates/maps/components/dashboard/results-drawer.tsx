@@ -3,107 +3,142 @@
 import * as React from "react";
 import {
   PanelRightClose,
-  Globe2,
+  ChevronLeft,
+  Compass,
   Bookmark,
   Clock,
   ArrowDownToLine,
   ArrowUpFromLine,
-  ListFilter,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useGrantsStore } from "@/store/maps-store";
+import { useGrantsStore, type ListScope } from "@/store/maps-store";
 import { cn } from "@/lib/utils";
-import { GrantResultsList, panelConfig } from "@/components/dashboard/maps-panel";
+import { GrantResultsList } from "@/components/dashboard/maps-panel";
 import { FundingCard } from "@/components/dashboard/funding-card";
 
-type PanelMode = "all" | "favorites" | "recents";
+const SCOPES: { id: ListScope; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "saved", label: "Saved" },
+  { id: "recent", label: "Recent" },
+];
 
-// The collapsible results surface of the search-first canvas. Collapsed by
-// default (so the globe is unobstructed) and revealed when the user searches or
-// clicks a country/region (see the store actions that flip `resultsOpen`).
-// Hosts the grant list (discover / watchlist / recents) or the funding card
-// (money received / awarded). Search + filters + the lens switch live in
-// <GlobeSearch/>; this owns only the shell + header.
-export function ResultsDrawer({ mode = "all" }: { mode?: PanelMode }) {
+// The results surface, docked on the RIGHT and styled to match the left sidebar:
+// a flush, full-height, bordered column (no rounding/margins). On desktop it's an
+// in-flow flex child whose width animates 0↔440px, so the map (its flex sibling)
+// reflows and recenters as it opens/closes. On mobile it's a bottom-sheet overlay.
+// Hosts the discover table (with an All/Saved/Recent scope toggle — the in-panel
+// replacement for the old Watchlist/Recents routes) or the funding card.
+export function ResultsPanel() {
   const resultsOpen = useGrantsStore((s) => s.resultsOpen);
   const setResultsOpen = useGrantsStore((s) => s.setResultsOpen);
   const panelView = useGrantsStore((s) => s.panelView);
+  const listScope = useGrantsStore((s) => s.listScope);
+  const setListScope = useGrantsStore((s) => s.setListScope);
   const total = useGrantsStore((s) => s.total);
   const savedIds = useGrantsStore((s) => s.savedIds);
   const recentIds = useGrantsStore((s) => s.recentIds);
-  const metricMode = useGrantsStore((s) => s.metricMode);
-  const funders = useGrantsStore((s) => s.funders);
 
-  const isFunding =
-    mode === "all" && (panelView === "received" || panelView === "awarded");
+  const isFunding = panelView === "received" || panelView === "awarded";
 
-  // Header title + icon + count, per lens / mode.
   const { title, Icon, count } = React.useMemo(() => {
     if (isFunding) {
       return panelView === "received"
         ? { title: "Money received", Icon: ArrowDownToLine, count: null as number | null }
         : { title: "Top funders", Icon: ArrowUpFromLine, count: null as number | null };
     }
-    if (mode === "favorites")
-      return { title: panelConfig.favorites.title, Icon: Bookmark, count: savedIds.size };
-    if (mode === "recents")
-      return { title: panelConfig.recents.title, Icon: Clock, count: recentIds.length };
-    // Discover: providers count or total schemes, matching the active metric.
-    const c = metricMode === "providers" ? funders.length : total;
-    return { title: panelConfig.all.title, Icon: Globe2, count: c };
-  }, [isFunding, panelView, mode, savedIds, recentIds, metricMode, funders.length, total]);
-
-  // Collapsed → a compact floating button that reopens the drawer. On mobile it
-  // sits bottom-left (above the lens nav) so it never overlaps the top search; on
-  // desktop it docks top-right (where the drawer expands from), tucked just below
-  // the map-control cluster (top-4 + ~44px row) so the two never overlap.
-  if (!resultsOpen) {
-    return (
-      <Button
-        variant="outline"
-        className="absolute bottom-20 left-4 z-20 h-11 gap-2 rounded-full bg-background! pl-3 pr-4 dash-floating sm:bottom-auto sm:left-auto sm:right-4 sm:top-[68px]"
-        onClick={() => setResultsOpen(true)}
-        aria-label="Open results"
-      >
-        <ListFilter className="size-4" />
-        <span className="text-sm font-medium">
-          {count != null ? `${count.toLocaleString()} ${count === 1 ? "result" : "results"}` : "Results"}
-        </span>
-      </Button>
-    );
-  }
+    if (listScope === "saved")
+      return { title: "Watchlist", Icon: Bookmark, count: savedIds.size };
+    if (listScope === "recent")
+      return { title: "Recently viewed", Icon: Clock, count: recentIds.length };
+    return { title: "Find grants", Icon: Compass, count: total };
+  }, [isFunding, panelView, listScope, savedIds, recentIds, total]);
 
   return (
-    <div className="absolute left-4 right-4 top-[76px] bottom-16 z-20 flex flex-col overflow-hidden rounded-2xl border bg-background dash-panel animate-in fade-in slide-in-from-right-2 duration-200 sm:left-auto sm:right-4 sm:top-4 sm:bottom-4 sm:w-[380px]">
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b px-3 py-2.5">
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
-        <h2 className="truncate text-sm font-semibold">{title}</h2>
-        {count != null && (
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
-            {count.toLocaleString()}
-          </span>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ml-auto size-7"
-          onClick={() => setResultsOpen(false)}
-          aria-label="Collapse results"
-          title="Collapse"
+    <>
+      {/* Collapsed → a slim reopen tab on the right edge. */}
+      {!resultsOpen && (
+        <button
+          type="button"
+          onClick={() => setResultsOpen(true)}
+          aria-label="Open results"
+          title="Open results"
+          className="dash-floating absolute right-0 top-1/2 z-20 flex -translate-y-1/2 items-center rounded-l-lg border border-r-0 bg-background px-1 py-4"
         >
-          <PanelRightClose className="size-4" />
-        </Button>
-      </div>
+          <ChevronLeft className="size-4" />
+        </button>
+      )}
 
-      {/* Body */}
-      <div className={cn("flex min-h-0 flex-1 flex-col")}>
-        {isFunding ? (
-          <FundingCard view={panelView === "awarded" ? "awarded" : "received"} />
-        ) : (
-          <GrantResultsList mode={mode} />
+      {/* Connected column (desktop) / bottom-sheet overlay (mobile). */}
+      <aside
+        aria-hidden={!resultsOpen}
+        className={cn(
+          "overflow-hidden bg-background",
+          // mobile: bottom-sheet overlay (does not reflow the small screen)
+          "absolute inset-x-0 bottom-0 top-[38%] z-30 border-t transition-transform duration-200 ease-out",
+          resultsOpen ? "translate-y-0" : "translate-y-full",
+          // desktop: flush, in-flow column whose width animates (reflows the map)
+          "sm:relative sm:inset-auto sm:top-auto sm:z-auto sm:translate-y-0 sm:shrink-0 sm:border-t-0 sm:border-l sm:transition-[width] sm:duration-200 sm:ease-linear",
+          resultsOpen ? "sm:w-[440px]" : "sm:w-0",
         )}
-      </div>
-    </div>
+      >
+        <div className="flex h-full w-full flex-col sm:w-[440px]">
+          {/* Header */}
+          <div className="border-b">
+            <div className="flex items-center gap-2 px-3 py-2.5">
+              <Icon className="size-4 shrink-0 text-muted-foreground" />
+              <h2 className="truncate text-sm font-semibold">{title}</h2>
+              {count != null && (
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  {count.toLocaleString()}
+                </span>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="ml-auto size-7"
+                onClick={() => setResultsOpen(false)}
+                aria-label="Collapse results"
+                title="Collapse"
+              >
+                <PanelRightClose className="size-4" />
+              </Button>
+            </div>
+
+            {/* All / Saved / Recent — discover lens only (replaces the routes) */}
+            {!isFunding && (
+              <div className="px-3 pb-2">
+                <div className="inline-flex rounded-lg bg-sidebar-accent p-0.5">
+                  {SCOPES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setListScope(s.id)}
+                      aria-pressed={listScope === s.id}
+                      className={cn(
+                        "rounded-md px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                        listScope === s.id
+                          ? "bg-background shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Body */}
+          <div className="flex min-h-0 flex-1 flex-col">
+            {isFunding ? (
+              <FundingCard view={panelView === "awarded" ? "awarded" : "received"} />
+            ) : (
+              <GrantResultsList />
+            )}
+          </div>
+        </div>
+      </aside>
+    </>
   );
 }

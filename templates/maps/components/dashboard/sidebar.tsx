@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import {
   Sidebar,
   SidebarContent,
@@ -25,8 +24,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Globe2,
-  Bookmark,
-  Clock,
   Settings,
   ChevronsUpDown,
   LogOut,
@@ -42,9 +39,12 @@ import {
   Shuffle,
   HelpCircle,
   ShieldCheck,
+  Compass,
+  ArrowDownToLine,
+  ArrowUpFromLine,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useGrantsStore, type MetricMode } from "@/store/maps-store";
+import { useGrantsStore, type MetricMode, type PanelView } from "@/store/maps-store";
 import type { FunderType, InstrumentType } from "@/mock-data/locations";
 import { cn } from "@/lib/utils";
 
@@ -62,10 +62,18 @@ function fmtBadge(n: number | null): string {
   return n === null ? "—" : n.toLocaleString();
 }
 
-const navItems = [
-  { id: "all", title: "Discover Grants", icon: Globe2, href: "/" },
-  { id: "favorites", title: "Watchlist", icon: Bookmark, href: "/favorites" },
-  { id: "recents", title: "Recently Viewed", icon: Clock, href: "/recents" },
+// The three lenses (was the floating "Luxury Glass" switch) now live here as the
+// sidebar's primary navigation. Each sets the client-side panelView; there are no
+// separate routes anymore (Watchlist/Recents → an in-panel All/Saved/Recent toggle).
+const LENSES: {
+  id: PanelView;
+  title: string;
+  sub: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "discover", title: "Find grants", sub: "Discover schemes", icon: Compass },
+  { id: "received", title: "Money received", sub: "Who gets funded", icon: ArrowDownToLine },
+  { id: "awarded", title: "Top funders", sub: "Who pays out", icon: ArrowUpFromLine },
 ];
 
 const FUNDER_TYPE_OPTIONS: {
@@ -96,25 +104,22 @@ const INSTRUMENT_OPTIONS: {
 export function LocationsSidebar({
   ...props
 }: React.ComponentProps<typeof Sidebar>) {
-  const pathname = usePathname();
   const {
     funders,
-    savedIds,
     selectedCountry,
     setSelectedCountry,
     selectedFunderTypes,
     toggleFunderType,
     selectedInstrumentTypes,
     toggleInstrumentType,
-    getRecentGrants,
     getGlobalStats,
     metricMode,
     setMetricMode,
+    panelView,
+    setPanelView,
   } = useGrantsStore();
 
   const stats = getGlobalStats();
-  const savedCount = savedIds.size;
-  const recentCount = getRecentGrants().length;
   const openCount = stats.openNow;
 
   // Per-country scheme counts come from the aggregate (each funder carries its
@@ -256,33 +261,30 @@ export function LocationsSidebar({
           </SidebarGroupContent>
         </SidebarGroup>
 
-        {/* Primary navigation */}
+        {/* Lens switch — the three views (was the floating Luxury-Glass switch) */}
         <SidebarGroup className="p-0">
           <SidebarGroupContent>
             <SidebarMenu>
-              {navItems.map((item) => {
-                const isActive = pathname === item.href;
-                let badge: number | undefined;
-                if (item.id === "favorites") badge = savedCount;
-                if (item.id === "recents") badge = recentCount;
-                if (item.id === "all") badge = openCount;
-
+              {LENSES.map((lens) => {
+                const isActive = panelView === lens.id;
+                const Icon = lens.icon;
                 return (
-                  <SidebarMenuItem key={item.id}>
+                  <SidebarMenuItem key={lens.id}>
                     <SidebarMenuButton
-                      asChild
                       isActive={isActive}
-                      className="h-8"
+                      onClick={() => setPanelView(lens.id)}
+                      className="h-auto py-1.5"
                     >
-                      <Link href={item.href}>
-                        <item.icon className="size-4" />
-                        <span className="text-sm">{item.title}</span>
-                      </Link>
+                      <Icon className="size-4" />
+                      <div className="flex flex-col gap-0.5 leading-none">
+                        <span className="text-sm font-medium">{lens.title}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {lens.sub}
+                        </span>
+                      </div>
                     </SidebarMenuButton>
-                    {badge !== undefined && badge > 0 && (
-                      <SidebarMenuBadge>
-                        {item.id === "all" ? `${badge} open` : badge}
-                      </SidebarMenuBadge>
+                    {lens.id === "discover" && openCount > 0 && (
+                      <SidebarMenuBadge>{`${openCount} open`}</SidebarMenuBadge>
                     )}
                   </SidebarMenuItem>
                 );
