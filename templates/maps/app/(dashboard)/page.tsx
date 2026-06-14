@@ -17,8 +17,13 @@ export default function MapsPage() {
 
   // Flex row: the map fills the middle and reflows as the left sidebar / right
   // results panel open and close; the map recenters on resize (see MapView).
+  // h-svh (definite viewport height) + overflow-hidden is load-bearing: the
+  // results column's grant table can be thousands of px tall, and the layout
+  // chain above only sets `min-h-svh` (a floor, not a cap). Without a definite
+  // height here the tall table would inflate the whole page and stretch the map
+  // far below the fold. The table scrolls inside its own column instead.
   return (
-    <div className="relative flex h-full w-full overflow-hidden">
+    <div className="relative flex h-svh w-full overflow-hidden">
       <div className="relative min-w-0 flex-1">
         <MapView />
         <GlobeSearch />
