@@ -72,6 +72,10 @@ export type FundingSizeBucket =
 
 export type CountryFilter = "all" | string;
 
+// Which slice of grants the discover results table shows. Replaces the old
+// /favorites and /recents routes — now an All/Saved/Recent toggle in the panel.
+export type ListScope = "all" | "saved" | "recent";
+
 const PAGE_SIZE = 300;
 const EMPTY_STATS: GlobalStats = {
   totalGrants: 0,
@@ -116,9 +120,12 @@ interface GrantsState {
   viewMode: ViewMode;
   metricMode: MetricMode;
   isGrantsListExpanded: boolean;
-  // Search-first canvas: the results drawer is collapsed by default so the globe
+  // Search-first canvas: the results panel is collapsed by default so the globe
   // is unobstructed; it opens when the user searches or clicks a country/region.
   resultsOpen: boolean;
+  // Discover results slice (All / Saved / Recent) — the in-panel replacement for
+  // the old Watchlist / Recently-viewed routes.
+  listScope: ListScope;
 
   // Funding layer (lazy-loaded; populated on first switch to a funding view)
   panelView: PanelView;
@@ -163,6 +170,7 @@ interface GrantsState {
   setMetricMode: (m: MetricMode) => void;
   setGrantsListExpanded: (v: boolean) => void;
   setResultsOpen: (v: boolean) => void;
+  setListScope: (s: ListScope) => void;
 
   // Funding actions
   setPanelView: (v: PanelView) => void;
@@ -229,6 +237,7 @@ export const useGrantsStore = create<GrantsState>((set, get) => {
   metricMode: "schemes",
   isGrantsListExpanded: true,
   resultsOpen: false,
+  listScope: "all",
 
   panelView: "discover",
   displayCurrency: "EUR",
@@ -448,6 +457,7 @@ export const useGrantsStore = create<GrantsState>((set, get) => {
   setMetricMode: (m) => set({ metricMode: m }),
   setGrantsListExpanded: (v) => set({ isGrantsListExpanded: v }),
   setResultsOpen: (v) => set({ resultsOpen: v }),
+  setListScope: (s) => set({ listScope: s, resultsOpen: true }),
 
   // ── Funding actions (lazy-load; never block initialize) ──
   setPanelView: (v) => {

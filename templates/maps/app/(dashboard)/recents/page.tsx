@@ -1,25 +1,7 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import * as React from "react";
-import { MapView } from "@/components/dashboard/map-view";
-import { GlobeSearch } from "@/components/dashboard/globe-search";
-import { ResultsDrawer } from "@/components/dashboard/results-drawer";
-import { MapControls } from "@/components/dashboard/map-controls";
-import { useGrantsStore } from "@/store/maps-store";
-
+// Recently-viewed is no longer a separate route — it's the "Recent" scope of the
+// discover results panel on the home page. Preserve the old URL with a redirect.
 export default function RecentsPage() {
-  const setResultsOpen = useGrantsStore((s) => s.setResultsOpen);
-  // The history view exists to show the list, so open the drawer on arrival.
-  React.useEffect(() => {
-    setResultsOpen(true);
-  }, [setResultsOpen]);
-
-  return (
-    <div className="relative h-full w-full overflow-hidden">
-      <MapView />
-      <GlobeSearch showModes={false} />
-      <ResultsDrawer mode="recents" />
-      <MapControls />
-    </div>
-  );
+  redirect("/");
 }

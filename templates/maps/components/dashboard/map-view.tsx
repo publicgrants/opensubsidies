@@ -834,6 +834,27 @@ export function MapView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Recenter the globe when the map container reflows — i.e. when the left
+  // sidebar or the right results panel opens/collapses and the flex layout
+  // resizes this column. MapLibre only auto-resizes on WINDOW resize, so we watch
+  // the container directly; rAF-throttled to coalesce the frames the panel's CSS
+  // width/height transition fires. resize() keeps the geographic center at the
+  // container's centre, so the globe re-centres in the visible area for free.
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => mapRef.current?.resize());
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
   React.useEffect(() => {
     if (!mapRef.current) return;
     mapRef.current.setStyle(getMapStyleUrl());

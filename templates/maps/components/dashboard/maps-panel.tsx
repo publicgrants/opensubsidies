@@ -15,10 +15,11 @@ import {
   Building2,
   ScrollText,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { useGrantsStore } from "@/store/maps-store";
+import { useGrantsStore, type ListScope } from "@/store/maps-store";
 import { fetchGrantProse } from "@/mock-data/locations";
 import type {
   Grant,
@@ -28,10 +29,6 @@ import type {
 import { cn } from "@/lib/utils";
 
 type PanelMode = "all" | "favorites" | "recents";
-
-interface GrantsPanelProps {
-  mode?: PanelMode;
-}
 
 export const panelConfig = {
   all: {
@@ -169,13 +166,52 @@ const INSTRUMENT_LABEL: Record<InstrumentType, string> = {
   unknown: "Unspecified instrument",
 };
 
-// The scrollable results list (grant cards + expandable detail) shown inside the
-// ResultsDrawer. Search, sort, filters and the lens switch now live in
-// <GlobeSearch/>; the drawer owns the shell + header. This is just the list body,
-// so it is reused for Discover, Watchlist and Recently-viewed alike.
-export function GrantResultsList({ mode = "all" }: GrantsPanelProps) {
-  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+// ── Compact cells for the dense results table ────────────────────────────────
+function amountShort(
+  min: number | null,
+  max: number | null,
+  currency: string | null,
+): string {
+  if (max !== null) return fmtAmount(max, currency);
+  if (min !== null) return `${fmtAmount(min, currency)}+`;
+  return "—";
+}
 
+function deadlineCell(
+  closesAt: string | null,
+  status: GrantStatus,
+  applicationMode: Grant["applicationMode"],
+): { label: string; tone: "danger" | "warn" | "ok" | "muted" } {
+  const { tone } = fmtDeadline(closesAt, status, applicationMode);
+  let label: string;
+  if (status === "closed") label = "Closed";
+  else if (!closesAt) label = applicationMode === "rolling" ? "Rolling" : "—";
+  else {
+    const days = daysUntil(closesAt);
+    if (status === "upcoming") label = `+${Math.max(0, days)}d`;
+    else if (days < 0) label = "Closed";
+    else if (days === 0) label = "Today";
+    else if (days <= 99) label = `${days}d`;
+    else
+      label = new Date(closesAt).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+      });
+  }
+  return { label, tone };
+}
+
+const SCOPE_TO_MODE: Record<ListScope, PanelMode> = {
+  all: "all",
+  saved: "favorites",
+  recent: "recents",
+};
+
+// The dense, sortable results table for the discover lens (replaces the old card
+// list). Click a column header to sort; click a row to open its full detail (the
+// detail replaces the table, mirroring the funding leaderboard's drill-in). Honors
+// the All / Saved / Recent scope. Money lenses render the FundingCard instead.
+export function GrantResultsList() {
   const {
     selectedGrantId,
     toggleSaved,
@@ -184,102 +220,106 @@ export function GrantResultsList({ mode = "all" }: GrantsPanelProps) {
     getSavedGrants,
     getRecentGrants,
     funders,
+    listScope,
+    sortBy,
+    setSortBy,
   } = useGrantsStore();
 
-  const getGrants = () => {
-    switch (mode) {
-      case "favorites":
-        return getSavedGrants();
-      case "recents":
-        return getRecentGrants();
-      default:
-        return getFilteredGrants();
-    }
-  };
-
-  const rawGrants = getGrants();
-  const grants = React.useMemo(() => {
-    if (!selectedGrantId) return rawGrants;
-    const sel = rawGrants.find((g) => g.id === selectedGrantId);
-    if (!sel) return rawGrants;
-    return [sel, ...rawGrants.filter((g) => g.id !== selectedGrantId)];
-  }, [rawGrants, selectedGrantId]);
-
-  const config = panelConfig[mode];
-  const EmptyIcon = config.emptyIcon;
+  const rawGrants =
+    listScope === "saved"
+      ? getSavedGrants()
+      : listScope === "recent"
+        ? getRecentGrants()
+        : getFilteredGrants();
 
   React.useEffect(() => {
-    if (selectedGrantId && scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }, [selectedGrantId]);
-
-  React.useEffect(() => {
-    if (selectedGrantId) {
-      const stillThere = rawGrants.some((g) => g.id === selectedGrantId);
-      if (!stillThere) selectGrant(null);
+    if (selectedGrantId && !rawGrants.some((g) => g.id === selectedGrantId)) {
+      selectGrant(null);
     }
   }, [rawGrants, selectedGrantId, selectGrant]);
 
-  const handleGrantClick = (g: Grant) => {
-    if (selectedGrantId === g.id) selectGrant(null);
-    else selectGrant(g.id);
-  };
+  const selected = selectedGrantId
+    ? (rawGrants.find((g) => g.id === selectedGrantId) ?? null)
+    : null;
 
-  const handleClose = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    selectGrant(null);
-  };
+  // Detail view replaces the table (drill-in / back), like the funding leaderboard.
+  if (selected) {
+    const funder = funders.find((f) => f.id === selected.funderId);
+    return (
+      <div className="h-full overflow-y-auto p-2">
+        <GrantDetail
+          grant={selected}
+          funderName={funder?.name ?? ""}
+          funderShort={funder?.shortName ?? ""}
+          funderFaviconUrl={funder?.faviconUrl ?? ""}
+          funderHQ={funder?.hq ?? ""}
+          funderType={funder?.type ?? "unknown"}
+          funderCountryName={funder?.countryName ?? ""}
+          onClose={(e) => {
+            e.stopPropagation();
+            selectGrant(null);
+          }}
+          onToggleSaved={() => toggleSaved(selected.id)}
+        />
+      </div>
+    );
+  }
 
+  const config = panelConfig[SCOPE_TO_MODE[listScope]];
+  const EmptyIcon = config.emptyIcon;
+  if (rawGrants.length === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-4 py-14 text-center">
+        <EmptyIcon className="mb-2 size-8 text-muted-foreground" />
+        <p className="text-sm font-medium">{config.emptyTitle}</p>
+        <p className="mt-1 max-w-[260px] text-xs text-muted-foreground">
+          {config.emptyDescription}
+        </p>
+      </div>
+    );
+  }
+
+  const alphaActive = sortBy === "alpha-az" || sortBy === "alpha-za";
   return (
-    <div ref={scrollContainerRef} className="h-full overflow-y-auto">
-      <div className="p-2 space-y-2">
-        {grants.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-14 text-center px-4">
-            <EmptyIcon className="size-8 text-muted-foreground mb-2" />
-            <p className="text-sm font-medium">{config.emptyTitle}</p>
-            <p className="text-xs text-muted-foreground mt-1 max-w-[260px]">
-              {config.emptyDescription}
-            </p>
-          </div>
-        ) : (
-          grants.map((grant) => {
-            const funder = funders.find((f) => f.id === grant.funderId);
-            const isSelected = selectedGrantId === grant.id;
+    <div className="h-full overflow-y-auto">
+      <div className="text-xs">
+        {/* Sticky, sortable header */}
+        <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_minmax(0,68px)_auto_auto] items-center gap-x-2 border-b bg-background px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <SortHeader
+            label="Scheme"
+            active={alphaActive}
+            dir={sortBy === "alpha-za" ? "desc" : "asc"}
+            onClick={() => setSortBy(sortBy === "alpha-az" ? "alpha-za" : "alpha-az")}
+          />
+          <span className="truncate">Funder</span>
+          <SortHeader
+            label="Amount"
+            align="right"
+            active={sortBy === "funding-largest"}
+            dir="desc"
+            onClick={() => setSortBy("funding-largest")}
+          />
+          <SortHeader
+            label="Deadline"
+            align="right"
+            active={sortBy === "deadline-soonest"}
+            dir="asc"
+            onClick={() => setSortBy("deadline-soonest")}
+          />
+        </div>
 
-            if (isSelected) {
-              return (
-                <GrantDetail
-                  key={grant.id}
-                  grant={grant}
-                  funderName={funder?.name ?? ""}
-                  funderShort={funder?.shortName ?? ""}
-                  funderFaviconUrl={funder?.faviconUrl ?? ""}
-                  funderHQ={funder?.hq ?? ""}
-                  funderType={funder?.type ?? "unknown"}
-                  funderCountryName={funder?.countryName ?? ""}
-                  onClose={handleClose}
-                  onToggleSaved={() => toggleSaved(grant.id)}
-                />
-              );
-            }
-
-            return (
-              <GrantCard
-                key={grant.id}
-                grant={grant}
-                funderName={funder?.name ?? ""}
-                funderShort={funder?.shortName ?? ""}
-                funderFaviconUrl={funder?.faviconUrl ?? ""}
-                onClick={() => handleGrantClick(grant)}
-                onToggleSaved={(e) => {
-                  e.stopPropagation();
-                  toggleSaved(grant.id);
-                }}
-              />
-            );
-          })
-        )}
+        {rawGrants.map((grant) => {
+          const funder = funders.find((f) => f.id === grant.funderId);
+          return (
+            <GrantTableRow
+              key={grant.id}
+              grant={grant}
+              funderShort={funder?.shortName ?? ""}
+              funderFaviconUrl={funder?.faviconUrl ?? ""}
+              onClick={() => selectGrant(grant.id)}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -287,121 +327,87 @@ export function GrantResultsList({ mode = "all" }: GrantsPanelProps) {
 
 // ─── Sub-components ─────────────────────────────────────────────────────────
 
-function GrantCard({
+function GrantTableRow({
   grant,
-  funderName,
   funderShort,
   funderFaviconUrl,
   onClick,
-  onToggleSaved,
 }: {
   grant: Grant;
-  funderName: string;
   funderShort: string;
   funderFaviconUrl: string;
   onClick: () => void;
-  onToggleSaved: (e: React.MouseEvent) => void;
 }) {
-  const dl = fmtDeadline(grant.closesAt, grant.status, grant.applicationMode);
   const status = STATUS_META[grant.status];
-  const amountText = fmtAmountRange(grant.minAmount, grant.maxAmount, grant.currency);
-  const instrumentLabel = INSTRUMENT_LABEL[grant.instrumentType];
-
+  const amount = amountShort(grant.minAmount, grant.maxAmount, grant.currency);
+  const dl = deadlineCell(grant.closesAt, grant.status, grant.applicationMode);
   return (
-    <div
-      className={cn(
-        "group relative flex flex-col gap-2 rounded-lg border p-3 cursor-pointer transition-colors duration-150 hover:bg-accent/50 card-inner-stroke overflow-hidden",
-        grant.status === "closing-soon" && "border-orange-500/40"
-      )}
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      aria-label={`${grant.name} — ${grant.status === "closed" ? "closed" : "view details"}`}
+      title={grant.name}
+      aria-label={`${grant.name} — ${status.label}; view details`}
+      className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,68px)_auto_auto] items-center gap-x-2 border-b px-3 py-1.5 text-left transition-colors hover:bg-accent/50"
     >
-      {/* Favicon backdrop watermark — ported 1:1 from dirstarter's <CardIcon>.
-          Renders the funder's OFFICIAL favicon giant, rotated 12°, masked
-          diagonally. Sits behind all content at 10% opacity, decorative. */}
-      <CardFaviconBackdrop faviconUrl={funderFaviconUrl} alt={funderName} />
-
-      <div className="relative z-10 flex items-start gap-3">
-        {/* Inline tile — funder's official favicon, contained, matches
-            dirstarter's <Favicon contained /> in the CardHeader. */}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span
+          className={cn("size-1.5 shrink-0 rounded-full", status.dot)}
+          aria-hidden
+        />
         <FunderFavicon
           src={funderFaviconUrl}
-          alt={funderName}
-          className="size-9 shrink-0 rounded-lg border bg-background"
+          alt={funderShort}
+          className="size-4 shrink-0 rounded-[3px] border bg-background"
         />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] font-medium text-muted-foreground">{funderShort}</span>
-            <span className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[10px] font-medium",
-              status.cls
-            )}>
-              <span className={cn("inline-block size-1.5 rounded-full", status.dot)} />
-              {status.label}
-            </span>
-          </div>
-          <h3 className="font-medium text-sm leading-snug mt-0.5 line-clamp-2">
-            {grant.name}
-          </h3>
-          <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-            {funderName}
-          </p>
-        </div>
-        <div className="flex items-center gap-0.5 shrink-0 -mr-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 relative before:absolute before:inset-[-6px] before:content-[''] transition-transform duration-150 active:scale-[0.96]"
-            onClick={onToggleSaved}
-            title={grant.isSaved ? "Remove from watchlist" : "Save to watchlist"}
-            aria-label={grant.isSaved ? `Remove ${grant.name} from watchlist` : `Save ${grant.name} to watchlist`}
-            aria-pressed={grant.isSaved}
-          >
-            <Bookmark
-              className={cn(
-                "size-3.5 transition-colors duration-150",
-                grant.isSaved && "fill-foreground text-foreground"
-              )}
-            />
-          </Button>
-        </div>
-      </div>
-
-      <div className="relative z-10 flex items-center gap-3 flex-wrap text-xs">
-        {amountText && (
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Banknote className="size-3" />
-            <span className="tabular-nums">{amountText}</span>
-          </span>
+        <span className="truncate font-medium">{grant.name}</span>
+      </span>
+      <span className="truncate text-muted-foreground">{funderShort}</span>
+      <span className="text-right tabular-nums">{amount}</span>
+      <span
+        className={cn(
+          "whitespace-nowrap text-right tabular-nums",
+          dl.tone === "danger" && "text-orange-600 dark:text-orange-400",
+          dl.tone === "warn" && "text-amber-600 dark:text-amber-400",
+          dl.tone === "muted" && "text-muted-foreground",
         )}
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 font-medium tabular-nums",
-            dl.tone === "danger" && "text-orange-600 dark:text-orange-400",
-            dl.tone === "warn" && "text-amber-600 dark:text-amber-400",
-            dl.tone === "ok" && "text-foreground/80",
-            dl.tone === "muted" && "text-muted-foreground"
-          )}
-        >
-          <CalendarClock className="size-3" />
-          {dl.label}
-        </span>
-      </div>
+      >
+        {dl.label}
+      </span>
+    </button>
+  );
+}
 
-      <div className="relative z-10 flex flex-wrap gap-1">
-        <Badge variant="secondary" className="text-[10px] h-5">
-          {instrumentLabel}
-        </Badge>
-      </div>
-    </div>
+function SortHeader({
+  label,
+  active,
+  dir,
+  align,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  dir: "asc" | "desc";
+  align?: "right";
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "flex items-center gap-0.5 transition-colors hover:text-foreground",
+        align === "right" && "justify-end",
+        active && "text-foreground",
+      )}
+    >
+      {label}
+      {active &&
+        (dir === "desc" ? (
+          <ChevronDown className="size-3" />
+        ) : (
+          <ChevronUp className="size-3" />
+        ))}
+    </button>
   );
 }
 
