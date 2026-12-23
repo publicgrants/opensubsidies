@@ -1,0 +1,156 @@
+import type { z } from "zod";
+import { answer, RequestError, SOURCE_COLUMNS, sourceOf, type SourceRow } from "./answer";
+import { grantPage } from "./config";
+import type { Env } from "./env";
+import { embed } from "./embed";
+import type { GetGrant, SearchGrants } from "./inputs";
+import { Query, today } from "./sql";
+import { anyWord } from "./text";
+
+interface GrantRow extends SourceRow {
+  id: string;
+  country: string;
+  funder: string;
+  title: string;
+  summary: string | null;
+  url: string | null;
+  status_now: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  currency: string | null;
+  min_amount: number | null;
+  max_amount: number | null;
+  budget: number | null;
+  seen_at: string;
+}
+
+const COLUMNS = `g.id, g.country, g.funder, g.title, g.summary, g.url, g.opens_at, g.closes_at,
+  g.currency, g.min_amount, g.max_amount, g.budget, g.seen_at, ${SOURCE_COLUMNS}`;
+
+/** The stored status is as old as the last refresh, so dates decide where there are any. */
+const statusSql = (day: string) => `CASE
+  WHEN substr(g.closes_at,1,10) < ${day} THEN 'closed'
+  WHEN g.status = 'forthcoming' AND substr(g.opens_at,1,10) <= ${day} THEN 'open'
+  ELSE g.status END`;
+
+const SHORT_SUMMARY = 300;
+const shorten = (text: string | null) =>
+  text && text.length > SHORT_SUMMARY ? `${text.slice(0, SHORT_SUMMARY).replace(/\s+\S*$/, "")}…` : text;
+
+const toGrant = (row: GrantRow, summary = row.summary) => ({
+  id: row.id,
+  title: row.title,
+  funder: row.funder,
+  country: row.country,
+  status: row.status_now,
+  opens_at: row.opens_at,
+  closes_at: row.closes_at,
+  currency: row.currency,
+  min_amount: row.min_amount,
+  max_amount: row.max_amount,
+  budget: row.budget,
+  summary,
+  funder_page: row.url,
+  page: grantPage(row.id),
+  source: sourceOf(row),
+  last_checked: row.seen_at,
+});
+
+const CANDIDATES = 200;
+const NEAREST = 100; // Vectorize returns at most 100
+const RRF_K = 60;
+
+/** Ids by meaning, best first. Empty when the index is missing or down: keywords still work. */
+async function nearest(env: Env, q: string, country: string | undefined): Promise<string[]> {
+  if (!env.AI || !env.VECTORS) return [];
+  try {
+    const [vector] = await embed(env.AI, [q]);
+    if (!vector) return [];
+    const found = await env.VECTORS.query(vector, { topK: NEAREST, ...(country && { filter: { country } }) });
+    const query = new Query();
+    const rows = await query.all<{ vector_id: string; grant_id: string }>(
+      env.DB,
+      `SELECT vector_id, grant_id FROM grant_vectors WHERE vector_id IN ${query.bindList(found.matches.map((m) => m.id))}`,
+    );
+    const byVector = new Map(rows.map((r) => [r.vector_id, r.grant_id]));
+    return found.matches.flatMap((m) => byVector.get(m.id) ?? []);
+  } catch (error) {
+    console.error("search by meaning failed", error);
+    return [];
+  }
+}
+
+/** Two ranked lists into one. A grant high on both beats one that tops a single list. */
+export function fuse(...lists: string[][]): string[] {
+  const score = new Map<string, number>();
+  for (const list of lists) list.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + 1 / (RRF_K + i + 1)));
+  return [...score].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
+export async function searchGrants(env: Env, input: z.output<typeof SearchGrants>, now = new Date()) {
+  const { q, page, per_page } = input;
+
+  const filter = (query: Query) => {
+    const day = query.bind(today(now));
+    if (input.country) query.and(`g.country = ${query.bind(input.country)}`);
+    if (input.funder) query.and(`instr(lower(g.funder), lower(${query.bind(input.funder)})) > 0`);
+    if (input.status !== "any") query.and(`${statusSql(day)} = ${query.bind(input.status)}`);
+    if (input.closes_after) query.and(`substr(g.closes_at,1,10) >= ${query.bind(input.closes_after)}`);
+    if (input.closes_before) query.and(`substr(g.closes_at,1,10) <= ${query.bind(input.closes_before)}`);
+    return day;
+  };
+
+  let ranked: string[] | null = null;
+  if (q) {
+    const match = anyWord(q);
+    const keyword = async () => {
+      if (!match) return [];
+      const query = new Query();
+      filter(query);
+      query.and(`grants_fts MATCH ${query.bind(match)}`);
+      const rows = await query.all<{ id: string }>(
+        env.DB,
+        `SELECT g.id FROM grants_fts JOIN grants g ON g.rowid = grants_fts.rowid ${query.whereSql}
+         ORDER BY bm25(grants_fts, 4.0, 1.0, 1.0) LIMIT ${CANDIDATES}`,
+      );
+      return rows.map((r) => r.id);
+    };
+    ranked = fuse(...(await Promise.all([nearest(env, q, input.country), keyword()])));
+    if (!ranked.length) return answer([], { paging: { page, per_page, has_more: false }, notes: [NO_MATCH] });
+  }
+
+  const query = new Query();
+  const day = filter(query);
+  if (ranked) query.and(`g.id IN ${query.bindList(ranked)}`);
+  const offset = (page - 1) * per_page;
+  const rows = await query.all<GrantRow>(
+    env.DB,
+    `SELECT ${COLUMNS}, ${statusSql(day)} AS status_now
+     FROM grants g LEFT JOIN sources s ON s.source = g.source ${query.whereSql}
+     ORDER BY g.closes_at IS NULL, g.closes_at, g.id ${ranked ? "" : `LIMIT ${per_page + 1} OFFSET ${offset}`}`,
+  );
+  if (ranked) {
+    const rank = new Map(ranked.map((id, i) => [id, i]));
+    rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  }
+  const shown = ranked ? rows.slice(offset, offset + per_page + 1) : rows;
+  return answer(
+    shown.slice(0, per_page).map((row) => toGrant(row, shorten(row.summary))),
+    { paging: { page, per_page, has_more: shown.length > per_page }, notes: shown.length ? [] : [NO_MATCH] },
+  );
+}
+
+const NO_MATCH =
+  "No grants matched. Fewer filters, other words or status=any may help. The coverage list shows which countries are included.";
+
+export async function getGrant(env: Env, { id }: z.output<typeof GetGrant>, now = new Date()) {
+  const query = new Query();
+  const day = query.bind(today(now));
+  const [row] = await query.all<GrantRow>(
+    env.DB,
+    `SELECT ${COLUMNS}, ${statusSql(day)} AS status_now
+     FROM grants g LEFT JOIN sources s ON s.source = g.source WHERE g.id = ${query.bind(id)}`,
+  );
+  if (!row) throw new RequestError(404, "not_found", `No grant has the id "${id}". Use the id exactly as a grant search gives it.`);
+  return answer(toGrant(row));
+}

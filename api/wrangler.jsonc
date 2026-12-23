@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whogotgrants-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // Add these when whogotgrants.com is in the same Cloudflare account. The site
+  // itself can be another Worker: these paths win over a custom domain.
+  // "routes": [
+  //   { "pattern": "whogotgrants.com/api*", "zone_name": "whogotgrants.com" },
+  //   { "pattern": "whogotgrants.com/mcp", "zone_name": "whogotgrants.com" },
+  //   { "pattern": "whogotgrants.com/openapi.json", "zone_name": "whogotgrants.com" }
+  // ],
+
+  // The registry database (registry/schema.sql, then sql/search.sql).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "whogotgrants-registry", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
+
+  // Search by meaning. Without these two, search uses keywords only.
+  "ai": { "binding": "AI" },
+  "vectorize": [{ "binding": "VECTORS", "index_name": "whogotgrants-grants" }],
+
+  // Calls per minute. Claude's servers share a few addresses, so they get their own limit.
+  "ratelimits": [
+    { "name": "PUBLIC_LIMIT", "namespace_id": "4101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "ASSISTANT_LIMIT", "namespace_id": "4102", "simple": { "limit": 1200, "period": 60 } }
+  ],
+
+  // Keeps the summaries and the search index in step with the registry loads.
+  "triggers": { "crons": ["*/10 * * * *"] }
+}
