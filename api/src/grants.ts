@@ -5,7 +5,7 @@ import type { Env } from "./env";
 import { deadlineNumber, embed } from "./embed";
 import type { GetGrant, SearchGrants } from "./inputs";
 import { Query, today } from "./sql";
-import { anyWord } from "./text";
+import { tellingWords } from "./text";
 
 interface GrantRow extends SourceRow {
   id: string;
@@ -65,13 +65,21 @@ const toGrant = (row: GrantRow) => ({
 
 const CANDIDATES = 200;
 const NEAREST = 50; // the most Vectorize returns with exact scores
-// There is always a nearest grant, also when none is about the question. Good
-// matches can score well below the best: for "electric ferries" the best has
-// 0.60 and a grant for zero-emission ships 0.49. The site's own search has the
-// same two limits, so change them in both.
-const LOWEST_SCORE = 0.4;
-const SHARE_OF_BEST = 0.8;
-const RRF_K = 60;
+const LEAST_SCORE = 0.4;
+const LEAST_SHARE = 0.35;
+const RANK_OFFSET = 10;
+
+/**
+ * The index always answers with its nearest grants, however far off, and how
+ * high they score differs from search to search. So the last one shows what an
+ * unrelated grant scores this time, and a match must be a third of the way from
+ * there to the best. The site's own search has the same limits: change both.
+ */
+function nearEnough<T extends { score: number }>(nearest: T[]): T[] {
+  const [best, last] = [nearest[0]?.score ?? 0, nearest.at(-1)?.score ?? 0];
+  const least = Math.max(LEAST_SCORE, last + LEAST_SHARE * (best - last));
+  return nearest.filter((m) => m.score >= least);
+}
 
 /** Ids by meaning, best first. Empty when the index is missing or down: keywords still work. */
 async function nearest(env: Env, q: string, { country, status }: z.output<typeof SearchGrants>, now: Date): Promise<string[]> {
@@ -83,8 +91,7 @@ async function nearest(env: Env, q: string, { country, status }: z.output<typeof
     const current = status === "open" || status === "forthcoming";
     const filter = { ...(country && { country }), ...(current && { closes: { $gte: deadlineNumber(today(now)) } }) };
     const found = await env.VECTORS.query(vector, { topK: NEAREST, returnValues: true, ...(Object.keys(filter).length && { filter }) });
-    const lowest = Math.max(LOWEST_SCORE, SHARE_OF_BEST * (found.matches[0]?.score ?? 0));
-    const close = found.matches.filter((m) => m.score >= lowest);
+    const close = nearEnough(found.matches);
     const query = new Query();
     const rows = await query.all<{ vector_id: string; grant_id: string }>(
       env.DB,
@@ -98,10 +105,14 @@ async function nearest(env: Env, q: string, { country, status }: z.output<typeof
   }
 }
 
-/** Two ranked lists into one. A grant high on both beats one that tops a single list. */
-export function fuse(...lists: string[][]): string[] {
+/**
+ * Ranked lists into one. A place near the top counts most, and being in
+ * several lists adds up. `weight` is how much a list is trusted.
+ */
+export function fuse(...lists: { ids: string[]; weight: number }[]): string[] {
   const score = new Map<string, number>();
-  for (const list of lists) list.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + 1 / (RRF_K + i + 1)));
+  for (const { ids, weight } of lists)
+    ids.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + weight / (RANK_OFFSET + i + 1)));
   return [...score].sort((a, b) => b[1] - a[1]).map(([id]) => id);
 }
 
@@ -123,8 +134,8 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
 
   let ranked: string[] | null = null;
   if (q) {
-    const match = anyWord(q);
-    const keyword = async () => {
+    const withWords = async (join: "OR" | "AND") => {
+      const match = tellingWords(q, join);
       if (!match) return [];
       const query = new Query();
       filter(query);
@@ -136,7 +147,9 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
       );
       return rows.map((r) => r.id);
     };
-    ranked = fuse(...(await Promise.all([nearest(env, q, input, now), keyword()])));
+    const [meaning, all, any] = await Promise.all([nearest(env, q, input, now), withWords("AND"), withWords("OR")]);
+    // One word of several says little: "electric ferries" is not about electric cars.
+    ranked = fuse({ ids: meaning, weight: 1 }, { ids: all, weight: 0.5 }, { ids: any, weight: 0.5 });
     if (!ranked.length) return answer([], { paging: { page, per_page, has_more: false }, notes: [NO_MATCH] });
   }
 

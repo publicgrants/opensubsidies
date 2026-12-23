@@ -9,12 +9,12 @@ function words(text: string): string[] {
 
 const quote = (word: string) => (word.length > 3 ? `"${word}"*` : `"${word}"`);
 
-/** Any of the words, best match first. For descriptions and questions. */
-export function anyWord(text: string): string | null {
+/** The words that say what a description or question is about, any of them or all. */
+export function tellingWords(text: string, join: "OR" | "AND"): string | null {
   const all = words(text);
   const telling = all.filter((w) => w.length > 1 && !COMMON.has(w));
   const used = telling.length ? telling : all;
-  return used.length ? used.map(quote).join(" OR ") : null;
+  return used.length ? used.map(quote).join(` ${join} `) : null;
 }
 
 /**

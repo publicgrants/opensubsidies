@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from "vitest";
+import { fuse } from "../src/grants";
 import { callerKey } from "../src/limit";
 import { sync } from "../src/sync";
 import { award, fetchApi, grant, registry } from "./registry";
@@ -46,28 +47,36 @@ test("dates decide the status, not the last refresh", async () => {
   expect((await r.get("/api/v1/grants/GB/ukri/past")).body.data.status).toBe("closed");
 });
 
+test("one word of several counts less than what the grant is about", () => {
+  const cars = ["car 1", "car 2", "car 3"];
+  // Third by meaning, and without any of the words.
+  const order = fuse({ ids: ["batteries", "ships", "ferry"], weight: 1 }, { ids: [], weight: 0.5 }, { ids: cars, weight: 0.5 });
+  expect(order).toEqual(["batteries", "ships", "ferry", ...cars]);
+});
+
 test("meaning and words are combined, and search survives without the vector index", async () => {
   await r.load("grants", "GB", [grant("a", { title: "Ocean energy" }), grant("b", { title: "Offshore wind" })]);
   await r.load("grants", "EU", [grant("old", { source: "eu-portal", status: "closed", closes_at: "2020-01-01" })]);
-  let scores = [0.62, 0.6];
+  let scores = [0.6, 0.5, 0.4]; // the last is a grant about something else
   const index = new Map<string, { country: string; closes: number }>();
   r.env.AI = { run: async (_: string, { text }: { text: string[] }) => ({ data: text.map(() => [1]) }) } as never;
   r.env.VECTORS = {
     upsert: async (rows: { id: string; metadata: { country: string; closes: number } }[]) => rows.forEach((v) => index.set(v.id, v.metadata)),
     query: async (_: number[], { filter }: { filter: { closes: { $gte: number } } }) => ({
-      matches: [...index].filter(([, v]) => v.closes >= filter.closes.$gte).map(([id], i) => ({ id, score: scores[i]! })),
+      matches: [...[...index].filter(([, v]) => v.closes >= filter.closes.$gte).map(([id]) => id), "other"].map((id, i) => ({ id, score: scores[i]! })),
     }),
   } as never;
   await sync(r.env);
   expect([...index.values()].map((v) => v.closes).sort()).toEqual([20200101, 20990301, 20990301]);
   expect(titles((await r.get("/api/v1/grants?q=wind")).body)).toEqual(["Offshore wind", "Ocean energy"]);
 
-  scores = [0.6, 0.49];
-  expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(2);
-  scores = [0.6, 0.47]; // too far behind the best
-  expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(1);
-  scores = [0.3, 0.3]; // nothing is about the question
-  expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(0);
+  const found = async (...given: number[]) => {
+    scores = given;
+    return (await r.get("/api/v1/grants?q=zzz")).body.data.length;
+  };
+  expect(await found(0.6, 0.48, 0.4)).toBe(2);
+  expect(await found(0.6, 0.46, 0.4)).toBe(1);
+  expect(await found(0.3, 0.3, 0.2)).toBe(0);
 
   // Nothing changed, so nothing is embedded again.
   r.env.AI = { run: async () => Promise.reject(new Error("down")) } as never;
