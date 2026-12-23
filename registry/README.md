@@ -30,6 +30,22 @@ The schedules do nothing until all of this is in place:
 The US and Spanish awards jobs read a window of recent awards. For the history,
 start them by hand once with an earlier `since` date, in steps if it is long.
 
+## Old funders and calls
+
+`import-catalog.mjs` brings in what the old OpenSubsidies catalog has and the
+jobs don't: the funders with their type, city and map point, and about 9,600
+closed EU calls. Most Horizon Europe awards lead to one of those calls through
+`scheme_code`. Run it once, with a checkout of `publicgrants/grants-sources`:
+
+```bash
+node import-catalog.mjs ../../grants-sources          # check and report; writes nothing
+node import-catalog.mjs ../../grants-sources --load   # also write to the database
+```
+
+It can run before or after the jobs, and again: rows that are already there are
+left alone. Map points come from GeoNames (CC BY 4.0), which must be credited
+where the map is shown. A city GeoNames doesn't list leaves the point empty.
+
 ## Trying a job
 
 ```bash

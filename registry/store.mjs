@@ -54,11 +54,11 @@ export function toRecord(feed, country, row, rates = new Map()) {
   return record;
 }
 
-const literal = (v) =>
+export const literal = (v) =>
   v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replaceAll("\0", "").replaceAll("'", "''")}'`;
 
 /** Joins items into statements that stay under D1's size limit. */
-function* statements(head, items, tail) {
+export function* statements(head, items, tail) {
   let batch = [];
   let size = 0;
   for (const item of items) {
