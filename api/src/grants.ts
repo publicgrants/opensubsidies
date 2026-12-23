@@ -65,10 +65,12 @@ const toGrant = (row: GrantRow) => ({
 
 const CANDIDATES = 200;
 const NEAREST = 50; // the most Vectorize returns with exact scores
-// There is always a nearest grant, also when none is about the question. The
-// site's own search has the same two limits, so change them in both.
+// There is always a nearest grant, also when none is about the question. Good
+// matches can score well below the best: for "electric ferries" the best has
+// 0.60 and a grant for zero-emission ships 0.49. The site's own search has the
+// same two limits, so change them in both.
 const LOWEST_SCORE = 0.4;
-const SHARE_OF_BEST = 0.9;
+const SHARE_OF_BEST = 0.8;
 const RRF_K = 60;
 
 /** Ids by meaning, best first. Empty when the index is missing or down: keywords still work. */

@@ -62,7 +62,9 @@ test("meaning and words are combined, and search survives without the vector ind
   expect([...index.values()].map((v) => v.closes).sort()).toEqual([20200101, 20990301, 20990301]);
   expect(titles((await r.get("/api/v1/grants?q=wind")).body)).toEqual(["Offshore wind", "Ocean energy"]);
 
-  scores = [0.62, 0.5]; // too far behind the best
+  scores = [0.6, 0.49];
+  expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(2);
+  scores = [0.6, 0.47]; // too far behind the best
   expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(1);
   scores = [0.3, 0.3]; // nothing is about the question
   expect((await r.get("/api/v1/grants?q=zzz")).body.data).toHaveLength(0);
