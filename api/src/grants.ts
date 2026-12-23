@@ -64,7 +64,11 @@ const toGrant = (row: GrantRow) => ({
 });
 
 const CANDIDATES = 200;
-const NEAREST = 100; // Vectorize returns at most 100
+const NEAREST = 50; // the most Vectorize returns with exact scores
+// There is always a nearest grant, also when none is about the question. The
+// site's own search has the same two limits, so change them in both.
+const LOWEST_SCORE = 0.4;
+const SHARE_OF_BEST = 0.9;
 const RRF_K = 60;
 
 /** Ids by meaning, best first. Empty when the index is missing or down: keywords still work. */
@@ -76,14 +80,16 @@ async function nearest(env: Env, q: string, { country, status }: z.output<typeof
     // Thousands of old calls would otherwise crowd out the open ones.
     const current = status === "open" || status === "forthcoming";
     const filter = { ...(country && { country }), ...(current && { closes: { $gte: deadlineNumber(today(now)) } }) };
-    const found = await env.VECTORS.query(vector, { topK: NEAREST, ...(Object.keys(filter).length && { filter }) });
+    const found = await env.VECTORS.query(vector, { topK: NEAREST, returnValues: true, ...(Object.keys(filter).length && { filter }) });
+    const lowest = Math.max(LOWEST_SCORE, SHARE_OF_BEST * (found.matches[0]?.score ?? 0));
+    const close = found.matches.filter((m) => m.score >= lowest);
     const query = new Query();
     const rows = await query.all<{ vector_id: string; grant_id: string }>(
       env.DB,
-      `SELECT vector_id, grant_id FROM grant_vectors WHERE vector_id IN ${query.bindList(found.matches.map((m) => m.id))}`,
+      `SELECT vector_id, grant_id FROM grant_vectors WHERE vector_id IN ${query.bindList(close.map((m) => m.id))}`,
     );
     const byVector = new Map(rows.map((r) => [r.vector_id, r.grant_id]));
-    return found.matches.flatMap((m) => byVector.get(m.id) ?? []);
+    return close.flatMap((m) => byVector.get(m.id) ?? []);
   } catch (error) {
     console.error("search by meaning failed", error);
     return [];
