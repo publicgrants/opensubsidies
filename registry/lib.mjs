@@ -59,7 +59,11 @@ async function request(url, init = {}, { timeout = 120_000, attempts = 5 } = {},
     }
     server.trouble++;
     if (attempt === attempts) throw error;
-    await sleep(3000 * 2 ** attempt);
+    const pause = 3000 * 2 ** attempt;
+    // Without this a slow source looks like a job that hangs.
+    const { host, pathname } = new URL(url);
+    console.error(`${host}${pathname}: ${error.message.replace(/ from https?:.*/, "")}. Attempt ${attempt + 1} of ${attempts} in ${pause / 1000} s.`);
+    await sleep(pause);
   }
 }
 

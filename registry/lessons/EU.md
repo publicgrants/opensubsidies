@@ -1,5 +1,8 @@
 # Lessons for the EU
 
+- **2026-12-23. The portal's search can be very slow**: errors 500 and 504, and up to 60 seconds for one page. One run got
+  nowhere in 21 minutes and was stopped, the next took 26 minutes and worked. Works: let it run, or start it again later.
+  Nothing is written until everything has been read. Guard: every retry is now printed, so a slow run doesn't look stuck.
 - **2026-12-23. Self-employed experts are listed as companies**, often surname first ("ROSSI MARIA"). Works: `isPerson()`.
 - **2026-12-23. Budget codes in the funder names** come in several forms ("O.0.1 - ", "1.0.1OTH - "). Works: remove everything
   before the first dash when it has a digit. "DA/JU/EUI - " is part of the name.

@@ -3,6 +3,8 @@
 What went wrong, what didn't help, what works, and what now guards against it.
 Newest first. Add to this list whenever a job is fixed: see `../REVIEW.md`.
 
+- **2026-12-23. The first real load worked without errors from D1**: Norway, Sweden, the UK, the EU and the US, about
+  290,000 rows. The slowest were the EU's grants (26 minutes, waiting for the portal) and Norway's awards (13 minutes).
 - **2026-12-23. Private persons were among the companies**, as one-person businesses, as experts in EU projects and
   as "REDACTED DUE TO PII". The approved plan leaves people out of everything public. Didn't work: a company number as
   proof of a company, since sole traders have one in many countries. Works: the legal form where there is a register,

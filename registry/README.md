@@ -91,6 +91,9 @@ grants) have disappeared from it.
 If the connection to the database drops halfway, part of the changes are in.
 Run the job again: it writes only what is still missing.
 
+In a Claude Code cloud session, set `NODE_USE_ENV_PROXY=1` before a run with `--load`.
+Without it Node goes around the session's proxy and D1 answers 401.
+
 ## Known gaps
 
 - Sweden: grants from Vinnova only.
