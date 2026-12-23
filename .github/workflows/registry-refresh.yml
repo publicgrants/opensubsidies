@@ -1,0 +1,83 @@
+# Refreshes one country's grants or awards for whogotgrants.com. Called by the
+# registry-<country>-<feed>.yml files, which hold the schedules.
+#
+# Repository secrets:   REGISTRY_CLOUDFLARE_API_TOKEN (Account, D1, Edit), REGISTRY_CLOUDFLARE_ACCOUNT_ID
+#                       (not CLOUDFLARE_*: refresh-data.yml uses those for another account)
+#                       optional SWECRIS_TOKEN, if Sweden's public token has changed
+# Repository variables: REGISTRY_DB_ID       the D1 database made from registry/schema.sql
+#                       REGISTRY_SCHEDULES   "on" starts the schedules; anything else is off
+
+name: Registry refresh (shared steps)
+
+on:
+  workflow_call:
+    inputs:
+      country: { type: string, required: true }
+      feed: { type: string, required: true }
+      load: { type: boolean, required: true }
+      since: { type: string, default: "" }
+      accept: { type: boolean, default: false }
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: registry-${{ inputs.country }}-${{ inputs.feed }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: registry
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: registry/package-lock.json
+      - run: npm ci
+
+      - name: Fetch, check and load
+        id: refresh
+        env:
+          COUNTRY: ${{ inputs.country }}
+          FEED: ${{ inputs.feed }}
+          LOAD: ${{ inputs.load }}
+          SINCE: ${{ inputs.since }}
+          ACCEPT: ${{ inputs.accept }}
+          REPORT_FILE: ${{ runner.temp }}/report.md
+          NODE_OPTIONS: --max-old-space-size=8000
+          CLOUDFLARE_API_TOKEN: ${{ secrets.REGISTRY_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.REGISTRY_CLOUDFLARE_ACCOUNT_ID }}
+          REGISTRY_DB_ID: ${{ vars.REGISTRY_DB_ID }}
+          SWECRIS_TOKEN: ${{ secrets.SWECRIS_TOKEN }}
+        run: |
+          args=("$COUNTRY" "$FEED")
+          [ "$LOAD" = "true" ] && args+=(--load)
+          [ -n "$SINCE" ] && args+=(--since "$SINCE")
+          [ "$ACCEPT" = "true" ] && args+=(--accept)
+          node run.mjs "${args[@]}"
+
+      # One open issue per job that is failing, closed by the first run that works.
+      - name: Report failures as an issue
+        if: always() && inputs.load
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUTCOME: ${{ steps.refresh.outcome }}
+          COUNTRY: ${{ inputs.country }}
+          FEED: ${{ inputs.feed }}
+          REPORT_FILE: ${{ runner.temp }}/report.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash report-issue.sh
+
+      # GitHub switches off schedules in a public repository after 60 days
+      # without commits. Enabling the workflow again restarts that clock.
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          file="${WORKFLOW_REF%@*}"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/${file##*/}/enable"
