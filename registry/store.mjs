@@ -8,13 +8,18 @@
  * much that the source, not the world, must be broken.
  */
 import { shortHash } from "./lib.mjs";
+import { toEuro } from "./rates.mjs";
+import { realId, recipientKey } from "./recipient-key.mjs";
 import { SOURCES } from "./sources.mjs";
 
 const COLUMNS = {
-  grants: ["id", "country", "source", "funder", "title", "summary", "url", "status", "opens_at", "closes_at",
+  grants: ["id", "country", "source", "funder", "scheme_code", "title", "lang", "summary", "description",
+    "applicants", "url", "status", "opens_at", "closes_at",
     "currency", "min_amount", "max_amount", "budget"],
-  awards: ["id", "country", "source", "funder", "scheme", "title", "recipient", "recipient_id",
-    "recipient_country", "amount", "currency", "awarded_at", "date_kind", "url"],
+  awards: ["id", "country", "source", "funder", "scheme", "scheme_code", "title", "recipient", "recipient_id",
+    "recipient_key", "recipient_type", "recipient_country",
+    "recipient_region", "amount", "currency", "amount_eur", "awarded_at", "award_year",
+    "date_kind", "url"],
 };
 const REQUIRED = {
   grants: ["id", "funder", "title", "status"],
@@ -23,11 +28,23 @@ const REQUIRED = {
 const MAX_SHRINK = 0.2;
 const MAX_STATEMENT = 90_000; // D1 refuses statements over 100 KB
 
-/** Completes a country module's row and checks it. */
-export function toRecord(feed, country, row) {
+/**
+ * Completes a country module's row and checks it.
+ * @param rates  currency → loadRates(), for the amount in euro
+ */
+export function toRecord(feed, country, row, rates = new Map()) {
   const { native, ...rest } = row;
   const record = { ...rest, country, id: `${country}/${row.source}/${native}` };
-  if (feed === "awards") record.date_kind ??= "awarded";
+  if (feed === "awards") {
+    record.date_kind ??= "awarded";
+    record.recipient_type ??= "company";
+    record.recipient_id = realId(record.recipient_id);
+    record.recipient_key = recipientKey(record.recipient_country, record.recipient_id, record.recipient);
+    record.award_year = Number(record.awarded_at?.slice(0, 4)) || null;
+    record.amount_eur = toEuro(record.amount, record.currency, record.award_year, rates);
+  } else {
+    record.applicants = record.applicants?.length ? JSON.stringify([...new Set(record.applicants)].sort()) : null;
+  }
   for (const c of COLUMNS[feed]) record[c] ??= null;
   const missing = REQUIRED[feed].filter((c) => record[c] === null);
   if (!native) missing.push("native id");
@@ -60,9 +77,9 @@ function* statements(head, items, tail) {
 async function existing(db, feed, country) {
   const known = new Map();
   for (let last = ""; ; ) {
-    const status = feed === "grants" ? "status" : "NULL AS status";
+    const extra = feed === "grants" ? "status" : "recipient_key";
     const rows = await db.query(
-      `SELECT id, source, hash, ${status} FROM ${feed} WHERE id > ${literal(last)} AND id < ${literal(`${country}0`)}
+      `SELECT id, source, hash, ${extra} FROM ${feed} WHERE id > ${literal(last)} AND id < ${literal(`${country}0`)}
        AND country = ${literal(country)} ORDER BY id LIMIT 5000`.replace(/\s+/g, " "),
     );
     for (const r of rows) known.set(r.id, r);
@@ -71,11 +88,25 @@ async function existing(db, feed, country) {
   }
 }
 
+/** Recalculates the totals of these recipients from all their awards. */
+async function updateRecipients(db, keys) {
+  const list = [...keys].map(literal);
+  for (const sql of statements("DELETE FROM recipients WHERE key IN (", list, ")")) await db.query(sql);
+  for (const sql of statements(
+    `INSERT INTO recipients (key,name,country,type,region,awards,amount_eur,first_year,last_year)
+SELECT recipient_key,
+  (SELECT b.recipient FROM awards b WHERE b.recipient_key=a.recipient_key GROUP BY b.recipient ORDER BY count(*) DESC, b.recipient LIMIT 1),
+  max(recipient_country), min(recipient_type), max(recipient_region), count(*), round(sum(amount_eur),2), min(award_year), max(award_year)
+FROM awards a WHERE recipient_key IN (`, list, ") GROUP BY recipient_key",
+  )) await db.query(sql);
+}
+
 /**
  * @param db        { query(sql) → rows }
  * @param snapshot  sources that returned their full list in this run
+ * @param rates     the rates toRecord used, stored so that amount_eur can be checked
  */
-export async function save(db, { feed, country, records, snapshot, now }) {
+export async function save(db, { feed, country, records, snapshot, now, rates = new Map() }) {
   const known = await existing(db, feed, country);
   const fresh = new Set(records.map((r) => r.id));
   const gone = [...known.values()].filter(
@@ -104,6 +135,18 @@ export async function save(db, { feed, country, records, snapshot, now }) {
   const ids = gone.map((r) => literal(r.id));
   if (feed === "awards") {
     for (const sql of statements("DELETE FROM awards WHERE id IN (", ids, ")")) await db.query(sql);
+    // Everything written since the last completed run, so a run that broke off is caught up here.
+    const keys = new Set([...gone, ...changed.map((r) => known.get(r.id)).filter(Boolean)].map((r) => r.recipient_key));
+    for (let last = "", rows = []; ; last = rows.at(-1).recipient_key) {
+      rows = await db.query(
+        `SELECT DISTINCT recipient_key FROM awards WHERE recipient_key>${literal(last)} AND country=${literal(country)} AND fetched_at>
+         coalesce((SELECT max(finished_at) FROM refresh_runs WHERE country=${literal(country)} AND feed='awards'),'')
+         ORDER BY recipient_key LIMIT 5000`.replace(/\s+/g, " "),
+      );
+      for (const r of rows) keys.add(r.recipient_key);
+      if (rows.length < 5000) break;
+    }
+    await updateRecipients(db, keys);
   } else {
     // An empty hash makes the row count as changed if the call opens again.
     for (const sql of statements("UPDATE grants SET status='closed', hash='' WHERE id IN (", ids, ")")) await db.query(sql);
@@ -112,6 +155,12 @@ export async function save(db, { feed, country, records, snapshot, now }) {
     );
     await db.query(`UPDATE grants SET seen_at=${literal(now)} WHERE country=${literal(country)} AND status<>'closed'`);
   }
+  const perEuro = [...rates].flatMap(([currency, years]) =>
+    [...years].map(([year, rate]) => `(${literal(currency)},${year},${rate})`));
+  for (const sql of statements(
+    "INSERT INTO fx_rates (currency,year,per_eur) VALUES\n", perEuro,
+    "\nON CONFLICT(currency,year) DO UPDATE SET per_eur=excluded.per_eur WHERE per_eur<>excluded.per_eur",
+  )) await db.query(sql);
   const used = SOURCES.filter((s) => records.some((r) => r.source === s.source));
   for (const sql of statements(
     "INSERT INTO sources (source,name,url,license,license_url,bulk) VALUES\n",

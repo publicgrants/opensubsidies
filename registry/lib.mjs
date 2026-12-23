@@ -150,6 +150,9 @@ export function text(value, max = Infinity) {
   return s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
+/** A short summary for lists and the full text. D1 refuses rows that need a statement over 100 KB. */
+export const prose = (value) => ({ summary: text(value, 600), description: text(value, 30_000) });
+
 /** A positive number, or null. Sources write "0" for "not stated". */
 export function amount(value) {
   if (typeof value === "string") value = value.replace(/[^\d.-]/g, "");

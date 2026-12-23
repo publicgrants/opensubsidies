@@ -5,15 +5,23 @@
  * Block and formula grants are left out: nobody applies for those.
  */
 import readline from "node:readline";
-import { TODAY, amount, daysAgo, download, getText, isoDate, postJson, text, unzipMember } from "../lib.mjs";
+import { TODAY, amount, daysAgo, download, getText, isoDate, postJson, prose, text, unzipMember } from "../lib.mjs";
 
 const EXTRACT_PAGE = "https://www.grants.gov/xml-extract";
 const AWARDS_API = "https://api.usaspending.gov/api/v2/search/spending_by_award/";
 
 const mdy = (s) => (/^\d{8}$/.test(s ?? "") ? `${s.slice(4)}-${s.slice(0, 2)}-${s.slice(2, 4)}` : null);
 
+// Grants.gov's codes for who can apply. 25 (see the text) says nothing by itself.
+const APPLICANTS = {
+  "00": ["public"], "01": ["public"], "02": ["public"], "04": ["public"], "05": ["public"], "07": ["public"],
+  "08": ["public"], "11": ["public"], "06": ["research"], "20": ["research"], "12": ["nonprofit"], "13": ["nonprofit"],
+  "21": ["person"], "22": ["company"], "23": ["company"], "99": ["company", "nonprofit", "person", "public", "research"],
+};
+
 export function opportunity(xml, forecast) {
-  const get = (tag) => xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1] ?? null;
+  const all = (tag) => [...xml.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+  const get = (tag) => all(tag)[0] ?? null;
   const closes = mdy(get(forecast ? "EstimatedSynopsisCloseDate" : "CloseDate"));
   const archive = mdy(get("ArchiveDate"));
   // Without a closing date, an opportunity counts as open until it is archived.
@@ -23,8 +31,11 @@ export function opportunity(xml, forecast) {
     native: id,
     source: "grants-gov",
     funder: text(get("AgencyName")) ?? get("AgencyCode"),
+    scheme_code: text(get("CFDANumbers")), // the first one, when a call falls under several
     title: text(get("OpportunityTitle")),
-    summary: text(get("Description"), 600),
+    lang: "en",
+    ...prose(get("Description")),
+    applicants: all("EligibleApplicants").flatMap((code) => APPLICANTS[code] ?? []),
     url: `https://www.grants.gov/search-results-detail/${id}`,
     status: forecast ? "forthcoming" : "open",
     opens_at: mdy(get(forecast ? "EstimatedSynopsisPostDate" : "PostDate")),
@@ -96,10 +107,12 @@ async function* awards({ since }) {
           source: "usaspending",
           funder: a["Awarding Sub Agency"] ?? a["Awarding Agency"],
           scheme: a["Assistance Listings"]?.[0]?.cfda_program_title ?? null,
+          scheme_code: a["Assistance Listings"]?.[0]?.cfda_number ?? null,
           title: text(a.Description, 300),
           recipient: a["Recipient Name"],
           recipient_id: a["Recipient UEI"],
           recipient_country: alpha2(a["Recipient Location"]?.location_country_code),
+          recipient_region: region(a["Recipient Location"]),
           amount: value,
           currency: "USD",
           awarded_at: isoDate(a["Base Obligation Date"]),
@@ -119,6 +132,7 @@ async function* awards({ since }) {
 // USAspending uses three-letter codes; nearly every recipient is in the US.
 const ALPHA3 = { USA: "US", GBR: "GB", CAN: "CA", DEU: "DE", FRA: "FR", CHE: "CH", NLD: "NL", AUS: "AU",
   ISR: "IL", IND: "IN", KEN: "KE", ZAF: "ZA", BEL: "BE", DNK: "DK", SWE: "SE", NOR: "NO", ESP: "ES", ITA: "IT", JPN: "JP" };
+const region = (l) => (l?.location_country_code === "USA" && l.state_code ? `US-${l.state_code}` : null);
 const alpha2 = (code) => ALPHA3[code] ?? null;
 
 export default {

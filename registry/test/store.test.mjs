@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { toEuro } from "../rates.mjs";
+import { recipientKey } from "../recipient-key.mjs";
 import { save, toRecord } from "../store.mjs";
 
 const SCHEMA = fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
@@ -24,7 +26,7 @@ function database() {
 const grant = (n, extra) =>
   toRecord("grants", "GB", { native: `g${n}`, source: "ukri", funder: "UKRI", title: `Call ${n}`, status: "open", closes_at: "2027-03-01", ...extra });
 const award = (n, extra) =>
-  toRecord("awards", "SE", { native: `a${n}`, source: "swecris", funder: "Vinnova", recipient: `Bolag ${n} AB`, amount: 1000 + n, currency: "SEK", ...extra });
+  toRecord("awards", "SE", { native: `a${n}`, source: "swecris", funder: "Vinnova", recipient: `Bolag ${n} AB`, recipient_country: "SE", amount: 1000 + n, currency: "SEK", ...extra });
 const range = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 const run = (db, feed, country, records, day, source) =>
   save(db, { feed, country, records, snapshot: new Set(source ? [source] : []), now: `${day}T05:00:00.000Z` });
@@ -88,4 +90,41 @@ test("one country's run leaves the others alone, and quotes survive", async () =
 test("incomplete rows are refused", () => {
   assert.throws(() => award(1, { amount: null }), /missing amount/);
   assert.throws(() => grant(1, { source: "unknown" }), /sources\.mjs/);
+});
+
+test("recipient totals follow new, changed, moved and withdrawn awards", async () => {
+  const db = database();
+  const a = (n, extra) => award(n, { recipient: "Volvo AB", recipient_id: "556012-5790", currency: "EUR", awarded_at: "2024-05-01", amount: 100, ...extra });
+  const totals = () => db.all("SELECT key, name, awards, amount_eur, first_year, last_year FROM recipients ORDER BY key").map((r) => ({ ...r }));
+  await run(db, "awards", "SE", [a(1), a(2, { recipient: "VOLVO" }), a(3), a(4, { recipient_id: "0", recipient: "Åkes Bygg" })], "2026-12-01", "swecris");
+  assert.deepEqual(totals(), [
+    { key: "SE:5560125790", name: "Volvo AB", awards: 3, amount_eur: 300, first_year: 2024, last_year: 2024 },
+    { key: "name:SE:akes-bygg", name: "Åkes Bygg", awards: 1, amount_eur: 100, first_year: 2024, last_year: 2024 },
+  ]);
+  await run(db, "awards", "SE", [a(1), a(2, { amount: 50, awarded_at: "2025" }), a(4)], "2026-12-08", "swecris");
+  assert.deepEqual(totals(), [{ key: "SE:5560125790", name: "Volvo AB", awards: 3, amount_eur: 250, first_year: 2024, last_year: 2025 }]);
+});
+
+test("recipient totals catch up after a run that broke off", async () => {
+  const db = database();
+  const broken = { ...db, query: (sql) => { if (/recipients/.test(sql)) throw new Error("connection lost"); return db.query(sql); } };
+  await assert.rejects(run(broken, "awards", "SE", range(5, award), "2026-12-01", "swecris"), /connection lost/);
+  assert.equal((await run(db, "awards", "SE", range(5, award), "2026-12-02", "swecris")).changed, 0);
+  assert.equal(db.all("SELECT count(*) n FROM recipients")[0].n, 5);
+});
+
+test("euro amounts use the award's own year, and the latest average for the running year", () => {
+  const rates = new Map([["SEK", new Map([[2024, 11], [2025, 10]])]]);
+  assert.deepEqual([[110, "SEK", 2024], [110, "SEK", 2026], [110, "SEK", 1998], [110, "SEK", null], [110, "EUR", 1990], [110, "USD", 2024]]
+    .map((x) => toEuro(...x, rates)), [10, 11, null, null, 110, null]);
+});
+
+test("one company gets one key in every source", () => {
+  assert.equal(recipientKey("NO", "NO923609016MVA", "x"), recipientKey("NO", "923609016", "y"));
+  assert.equal(recipientKey("SE", "SE556464687401", "x"), recipientKey("SE", "556464-6874", "y"));
+  assert.equal(recipientKey("GR", "EL094360380", "x"), "GR:094360380");
+  assert.equal(recipientKey("US", "USK1ABCD2345", "x"), "US:USK1ABCD2345");
+  // Fill-ins for a missing number must not merge unrelated companies.
+  for (const id of ["000000000", "0", "-", "999999999", "Unknown", null])
+    assert.equal(award(1, { recipient_id: id }).recipient_key, "name:SE:bolag-1-ab");
 });

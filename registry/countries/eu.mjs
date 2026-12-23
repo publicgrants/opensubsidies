@@ -6,7 +6,7 @@
  */
 import { parse } from "csv-parse";
 import {
-  TODAY, amount, download, getJson, isoDate, requireColumns, sheetRows, shortHash, text, unzipMember,
+  TODAY, amount, download, getJson, isoDate, prose, requireColumns, sheetRows, shortHash, text, unzipMember,
 } from "../lib.mjs";
 
 // The key is part of the public portal's own web page, not a secret.
@@ -56,8 +56,10 @@ export function topic(meta, url) {
     native: cascade ? `cascade-${first("callccm2Id")}` : identifier,
     source: "eu-portal",
     funder: programme(identifier),
+    scheme_code: cascade ? null : identifier,
     title: text(cascade ? first("callTitle") : first("title")),
-    summary: text(cascade ? first("description") : first("descriptionByte"), 600),
+    lang: "en",
+    ...prose(cascade ? first("description") : first("descriptionByte")),
     url,
     status: first("status") === FORTHCOMING ? "forthcoming" : "open",
     opens_at: isoDate(first("startDate")),
@@ -122,7 +124,7 @@ async function* cordis(name, url) {
   const zip = await download(url, `${name}.zip`);
   const projects = new Map();
   for await (const p of unzipMember(zip, "*project.csv").pipe(parse(csv)))
-    projects.set(p.id, [isoDate(p.ecSignatureDate), text(p.title, 300), p.fundingScheme]);
+    projects.set(p.id, [isoDate(p.ecSignatureDate), text(p.title, 300), p.fundingScheme, p.topics]);
   // An organisation can hold several lines in a project; they are one award.
   const rows = new Map();
   for await (const o of unzipMember(zip, "*organization.csv").pipe(parse(csv))) {
@@ -136,12 +138,13 @@ async function* cordis(name, url) {
       continue;
     }
     const country = o.country.split(";")[0]; // a few rows list two
-    const [signed, title, scheme] = projects.get(o.projectID) ?? [];
+    const [signed, title, scheme, topics] = projects.get(o.projectID) ?? [];
     rows.set(key, {
       native: key,
       source: "cordis",
       funder: name,
       scheme: scheme || null,
+      scheme_code: topics || null,
       title: title ?? null,
       recipient: text(o.name),
       recipient_id: companyId(o.vatNumber),
