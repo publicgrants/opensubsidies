@@ -23,7 +23,9 @@ The schedules do nothing until all of this is in place:
 1. An empty D1 database with `schema.sql` applied, then `../api/sql/search.sql`
    if the API is in use.
 2. Repository variable `REGISTRY_DB_ID`: that database's id.
-3. Repository secrets `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+3. Repository secrets `REGISTRY_CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and
+   `REGISTRY_CLOUDFLARE_ACCOUNT_ID`, for the account that database is in. The older
+   `refresh-data.yml` uses `CLOUDFLARE_*` for another account: leave those alone.
 4. One manual run per workflow with "Write to the database" ticked, to fill the tables.
 5. Repository variable `REGISTRY_SCHEDULES` set to `on`. Any other value stops them all.
 
