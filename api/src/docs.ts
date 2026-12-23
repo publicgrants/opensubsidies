@@ -45,7 +45,7 @@ Then ask, for example:
 - Which EU calls about battery recycling are open now, and when do they close?
 - What grants has Equinor received, and from whom?
 - Which organizations in Norway have received the largest awards since 2024?
-- Which funders gave the most in the United Kingdom?
+- Which companies have received the most public money in total?
 
 ## Questions you can ask
 
@@ -55,7 +55,8 @@ ${questions.join("\n\n")}
 
 Every answer is JSON with \`data\`, and where they apply \`paging\` and \`notes\`. The notes say what the figures cover, so read them before you compare numbers. Every answer also has \`attribution\` with our license and credit.
 
-- Amounts are in their own currency. We never convert them.
+- \`amount\` is in the original currency. \`amount_eur\` is the same in euro, at the European Central Bank's average rate for the year of the award.
+- Grants and awards with the same \`scheme_code\` belong to the same call or programme.
 - \`country\` is whose money it is. The recipient's own country is in \`recipient.country\`.
 - Dates are written YYYY-MM-DD, or YYYY when the source gives only a year.
 - Grants to private persons are left out.

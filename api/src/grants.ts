@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { answer, RequestError, SOURCE_COLUMNS, sourceOf, type SourceRow } from "./answer";
 import { grantPage } from "./config";
 import type { Env } from "./env";
-import { embed } from "./embed";
+import { deadlineNumber, embed } from "./embed";
 import type { GetGrant, SearchGrants } from "./inputs";
 import { Query, today } from "./sql";
 import { anyWord } from "./text";
@@ -12,7 +12,11 @@ interface GrantRow extends SourceRow {
   country: string;
   funder: string;
   title: string;
+  lang: string | null;
   summary: string | null;
+  description?: string | null;
+  applicants: string | null;
+  scheme_code: string | null;
   url: string | null;
   status_now: string;
   opens_at: string | null;
@@ -24,7 +28,7 @@ interface GrantRow extends SourceRow {
   seen_at: string;
 }
 
-const COLUMNS = `g.id, g.country, g.funder, g.title, g.summary, g.url, g.opens_at, g.closes_at,
+const COLUMNS = `g.id, g.country, g.funder, g.title, g.lang, g.summary, g.applicants, g.scheme_code, g.url, g.opens_at, g.closes_at,
   g.currency, g.min_amount, g.max_amount, g.budget, g.seen_at, ${SOURCE_COLUMNS}`;
 
 /** The stored status is as old as the last refresh, so dates decide where there are any. */
@@ -37,7 +41,7 @@ const SHORT_SUMMARY = 300;
 const shorten = (text: string | null) =>
   text && text.length > SHORT_SUMMARY ? `${text.slice(0, SHORT_SUMMARY).replace(/\s+\S*$/, "")}…` : text;
 
-const toGrant = (row: GrantRow, summary = row.summary) => ({
+const toGrant = (row: GrantRow) => ({
   id: row.id,
   title: row.title,
   funder: row.funder,
@@ -49,7 +53,10 @@ const toGrant = (row: GrantRow, summary = row.summary) => ({
   min_amount: row.min_amount,
   max_amount: row.max_amount,
   budget: row.budget,
-  summary,
+  applicants: row.applicants ? (JSON.parse(row.applicants) as string[]) : null,
+  scheme_code: row.scheme_code,
+  language: row.lang,
+  summary: shorten(row.summary),
   funder_page: row.url,
   page: grantPage(row.id),
   source: sourceOf(row),
@@ -61,12 +68,15 @@ const NEAREST = 100; // Vectorize returns at most 100
 const RRF_K = 60;
 
 /** Ids by meaning, best first. Empty when the index is missing or down: keywords still work. */
-async function nearest(env: Env, q: string, country: string | undefined): Promise<string[]> {
+async function nearest(env: Env, q: string, { country, status }: z.output<typeof SearchGrants>, now: Date): Promise<string[]> {
   if (!env.AI || !env.VECTORS) return [];
   try {
     const [vector] = await embed(env.AI, [q]);
     if (!vector) return [];
-    const found = await env.VECTORS.query(vector, { topK: NEAREST, ...(country && { filter: { country } }) });
+    // Thousands of old calls would otherwise crowd out the open ones.
+    const current = status === "open" || status === "forthcoming";
+    const filter = { ...(country && { country }), ...(current && { closes: { $gte: deadlineNumber(today(now)) } }) };
+    const found = await env.VECTORS.query(vector, { topK: NEAREST, ...(Object.keys(filter).length && { filter }) });
     const query = new Query();
     const rows = await query.all<{ vector_id: string; grant_id: string }>(
       env.DB,
@@ -95,6 +105,9 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
     if (input.country) query.and(`g.country = ${query.bind(input.country)}`);
     if (input.funder) query.and(`instr(lower(g.funder), lower(${query.bind(input.funder)})) > 0`);
     if (input.status !== "any") query.and(`${statusSql(day)} = ${query.bind(input.status)}`);
+    if (input.scheme_code) query.and(`g.scheme_code = ${query.bind(input.scheme_code)}`);
+    if (input.applicant)
+      query.and(`(g.applicants IS NULL OR EXISTS (SELECT 1 FROM json_each(g.applicants) WHERE value = ${query.bind(input.applicant)}))`);
     if (input.closes_after) query.and(`substr(g.closes_at,1,10) >= ${query.bind(input.closes_after)}`);
     if (input.closes_before) query.and(`substr(g.closes_at,1,10) <= ${query.bind(input.closes_before)}`);
     return day;
@@ -111,11 +124,11 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
       const rows = await query.all<{ id: string }>(
         env.DB,
         `SELECT g.id FROM grants_fts JOIN grants g ON g.rowid = grants_fts.rowid ${query.whereSql}
-         ORDER BY bm25(grants_fts, 4.0, 1.0, 1.0) LIMIT ${CANDIDATES}`,
+         ORDER BY bm25(grants_fts, 4.0, 1.0, 1.0, 0.3) LIMIT ${CANDIDATES}`,
       );
       return rows.map((r) => r.id);
     };
-    ranked = fuse(...(await Promise.all([nearest(env, q, input.country), keyword()])));
+    ranked = fuse(...(await Promise.all([nearest(env, q, input, now), keyword()])));
     if (!ranked.length) return answer([], { paging: { page, per_page, has_more: false }, notes: [NO_MATCH] });
   }
 
@@ -135,7 +148,7 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
   }
   const shown = ranked ? rows.slice(offset, offset + per_page + 1) : rows;
   return answer(
-    shown.slice(0, per_page).map((row) => toGrant(row, shorten(row.summary))),
+    shown.slice(0, per_page).map(toGrant),
     { paging: { page, per_page, has_more: shown.length > per_page }, notes: shown.length ? [] : [NO_MATCH] },
   );
 }
@@ -143,14 +156,31 @@ export async function searchGrants(env: Env, input: z.output<typeof SearchGrants
 const NO_MATCH =
   "No grants matched. Fewer filters, other words or status=any may help. The coverage list shows which countries are included.";
 
+const LONGEST_TEXT = 20_000;
+
+async function awardsUnder(env: Env, country: string, code: string) {
+  const query = new Query();
+  const [sum] = await query.all<{ count: number }>(
+    env.DB,
+    `SELECT count(*) AS count, round(sum(amount_eur),2) AS amount_eur, min(award_year) AS first_year, max(award_year) AS last_year
+     FROM awards WHERE scheme_code = ${query.bind(code)} AND country = ${query.bind(country)}`,
+  );
+  return sum?.count ? sum : null;
+}
+
 export async function getGrant(env: Env, { id }: z.output<typeof GetGrant>, now = new Date()) {
   const query = new Query();
   const day = query.bind(today(now));
   const [row] = await query.all<GrantRow>(
     env.DB,
-    `SELECT ${COLUMNS}, ${statusSql(day)} AS status_now
+    `SELECT ${COLUMNS}, g.description, ${statusSql(day)} AS status_now
      FROM grants g LEFT JOIN sources s ON s.source = g.source WHERE g.id = ${query.bind(id)}`,
   );
   if (!row) throw new RequestError(404, "not_found", `No grant has the id "${id}". Use the id exactly as a grant search gives it.`);
-  return answer(toGrant(row));
+  const text = row.description ?? row.summary;
+  const given = row.scheme_code ? await awardsUnder(env, row.country, row.scheme_code) : null;
+  const notes = [];
+  if (text && text.length > LONGEST_TEXT) notes.push("The description is cut. The funder's page has all of it.");
+  if (given) notes.push(`awards counts what has been given under ${row.scheme_code}, which can cover several calls. Search awards with that scheme_code to see who got it.`);
+  return answer({ ...toGrant(row), summary: row.summary, description: text?.slice(0, LONGEST_TEXT) ?? null, awards: given }, { notes });
 }

@@ -1,10 +1,10 @@
 import type { z } from "zod";
-import { answer, RequestError, SOURCE_COLUMNS, sourceOf, type SourceRow } from "./answer";
+import { answer, EURO_NOTE, RequestError, SOURCE_COLUMNS, sourceOf, type SourceRow } from "./answer";
 import { recipientPage } from "./config";
 import type { Env } from "./env";
 import type { GetRecipient, SearchAwards } from "./inputs";
-import { findNames, MOST_NAMES } from "./names";
-import { NUMBERED_SQL, parseRef, REF_SQL, refCondition, type RecipientRef } from "./refs";
+import { findNames, MOST_NAMES, refsByNumber } from "./names";
+import { parseRef } from "./refs";
 import { Query } from "./sql";
 
 interface AwardRow extends SourceRow {
@@ -12,12 +12,16 @@ interface AwardRow extends SourceRow {
   country: string;
   funder: string;
   scheme: string | null;
+  scheme_code: string | null;
   title: string | null;
   recipient: string;
   recipient_id: string | null;
+  recipient_type: string;
   recipient_country: string | null;
+  recipient_region: string | null;
   ref: string;
   amount: number;
+  amount_eur: number | null;
   currency: string;
   awarded_at: string | null;
   date_kind: string;
@@ -25,17 +29,27 @@ interface AwardRow extends SourceRow {
   fetched_at: string;
 }
 
-const COLUMNS = `a.id, a.country, a.funder, a.scheme, a.title, a.recipient, a.recipient_id, a.recipient_country,
-  ${REF_SQL} AS ref, a.amount, a.currency, a.awarded_at, a.date_kind, a.url, a.fetched_at, ${SOURCE_COLUMNS}`;
+const COLUMNS = `a.id, a.country, a.funder, a.scheme, a.scheme_code, a.title, a.recipient, a.recipient_id,
+  a.recipient_type, a.recipient_country, a.recipient_region, a.recipient_key AS ref, a.amount, a.amount_eur, a.currency, a.awarded_at, a.date_kind, a.url, a.fetched_at, ${SOURCE_COLUMNS}`;
 const FROM = "FROM awards a LEFT JOIN sources s ON s.source = a.source";
 
 const toAward = (row: AwardRow) => ({
   id: row.id,
-  recipient: { name: row.recipient, number: row.recipient_id, country: row.recipient_country, ref: row.ref, page: recipientPage(row.ref) },
+  recipient: {
+    name: row.recipient,
+    number: row.recipient_id,
+    type: row.recipient_type,
+    country: row.recipient_country,
+    region: row.recipient_region,
+    ref: row.ref,
+    page: recipientPage(row.ref),
+  },
   funder: row.funder,
   scheme: row.scheme,
+  scheme_code: row.scheme_code,
   title: row.title,
   amount: row.amount,
+  amount_eur: row.amount_eur,
   currency: row.currency,
   date: row.awarded_at,
   date_means: row.date_kind,
@@ -44,19 +58,6 @@ const toAward = (row: AwardRow) => ({
   source: sourceOf(row),
   last_changed: row.fetched_at,
 });
-
-/** People often have only the company number, and write it with other spaces and dashes than the register. */
-async function refsByNumber(env: Env, text: string): Promise<string[]> {
-  const number = text.replace(/[\s-]/g, "").toUpperCase();
-  if (!/^[A-Z]{0,3}\d{5,}[A-Z\d]{0,3}$/.test(number)) return [];
-  const spellings = [text, number, number.replace(/^(\d{6})(\d{4})$/, "$1-$2")]; // the last is Swedish
-  const query = new Query();
-  const rows = await query.all<{ ref: string }>(
-    env.DB,
-    `SELECT DISTINCT ${REF_SQL} AS ref FROM awards WHERE recipient_id IN ${query.bindList(spellings)}`,
-  );
-  return rows.map((r) => r.ref);
-}
 
 const DATE_NOTE = "date_means says what the date is: the day of the award, the project start, or only a year.";
 
@@ -74,10 +75,10 @@ export async function searchAwards(env: Env, input: z.output<typeof SearchAwards
 
   if (input.recipient) {
     const given = parseRef(input.recipient);
-    let refs = given ? [given] : (await refsByNumber(env, input.recipient)).map((ref) => parseRef(ref)!);
-    if (!refs.length) refs = unique((await findNames(env, "recipient", input.recipient, country)).map((n) => n.ref)).map((ref) => parseRef(ref)!);
+    let refs = given ? [given] : await refsByNumber(env, input.recipient);
+    if (!refs.length) refs = unique((await findNames(env, "recipient", input.recipient, country)).map((n) => n.ref));
     if (!refs.length) return nothing(`recipient fits "${input.recipient}"`);
-    query.and(anyRef(refs, query));
+    query.and(`a.recipient_key IN ${query.bindList(refs)}`);
     if (refs.length > 1)
       notes.push(`The name fits ${refs.length === MOST_NAMES ? "at least " : ""}${refs.length} recipients. Use a recipient's ref to get one of them.`);
   }
@@ -93,40 +94,25 @@ export async function searchAwards(env: Env, input: z.output<typeof SearchAwards
     query.and(`a.funder IN ${query.bindList(unique(schemes.map((n) => n.ref)))}`);
     query.and(`a.scheme IN ${query.bindList(unique(schemes.map((n) => n.name)))}`);
   }
+  if (input.scheme_code) query.and(`a.scheme_code = ${query.bind(input.scheme_code)}`);
   if (input.year_from) query.and(`a.awarded_at >= ${query.bind(String(input.year_from))}`);
   if (input.year_to) query.and(`a.awarded_at < ${query.bind(String(input.year_to + 1))}`);
-  if (input.min_amount !== undefined) query.and(`a.amount >= ${query.bind(input.min_amount)}`);
+  if (input.min_amount_eur !== undefined) query.and(`a.amount_eur >= ${query.bind(input.min_amount_eur)}`);
 
   const rows = await query.all<AwardRow>(
     env.DB,
     `SELECT ${COLUMNS} ${FROM} ${query.whereSql}
-     ORDER BY ${input.sort === "largest" ? "a.amount DESC" : "a.awarded_at DESC"}, a.id
+     ORDER BY ${input.sort === "largest" ? "a.amount_eur DESC" : "a.awarded_at DESC"}, a.id
      LIMIT ${per_page + 1} OFFSET ${(page - 1) * per_page}`,
   );
   if (!rows.length) return nothing("award fits all the filters");
   const shown = rows.slice(0, per_page);
-  if (input.sort === "largest" && new Set(shown.map((r) => r.currency)).size > 1)
-    notes.push("The amounts are in different currencies and were compared as plain numbers.");
+  if (shown.some((r) => r.currency !== "EUR")) notes.push(EURO_NOTE);
   if (shown.some((r) => r.date_kind !== "awarded")) notes.push(DATE_NOTE);
   return answer(shown.map(toAward), { paging: { page, per_page, has_more: rows.length > per_page }, notes });
 }
 
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
-
-/** D1 allows 100 values per statement, so many refs go in as lists. */
-function anyRef(refs: RecipientRef[], query: Query): string {
-  if (refs.length === 1) return refCondition(refs[0]!, query.bind);
-  const numbered = refs.flatMap((r) => ("number" in r ? [r] : []));
-  const named = refs.flatMap((r) => ("name" in r ? [r.name] : []));
-  const parts: string[] = [];
-  if (numbered.length)
-    parts.push(
-      `(a.recipient_id IN ${query.bindList(numbered.map((r) => r.number))} AND
-        ${NUMBERED_SQL} IN ${query.bindList(numbered.map((r) => `${r.country}:${r.number}`))})`,
-    );
-  if (named.length) parts.push(`(a.recipient_id IS NULL AND a.recipient IN ${query.bindList(named)})`);
-  return `(${parts.join(" OR ")})`;
-}
 
 const LATEST = 20;
 
@@ -142,67 +128,62 @@ export async function getRecipient(env: Env, { recipient }: z.output<typeof GetR
     const numbered = await refsByNumber(env, recipient);
     const names = numbered.length === 1 ? [] : await findNames(env, "recipient", recipient);
     const exact = unique(names.filter((n) => n.name.toLowerCase() === recipient.toLowerCase()).map((n) => n.ref));
-    const all = unique(names.map((n) => n.ref));
-    const only = [numbered, exact, all].find((refs) => refs.length === 1)?.[0];
-    if (!only && !all.length) throw unknown();
-    if (!only)
+    const all = unique([...numbered, ...names.map((n) => n.ref)]);
+    ref = [numbered, exact, all].find((refs) => refs.length === 1)?.[0] ?? null;
+    if (!ref && !all.length) throw unknown();
+    if (!ref) {
+      const candidates = await total(env, all);
       return answer(
-        {
-          found: false as const,
-          candidates: all.slice(0, 20).map((r) => {
-            const same = names.filter((n) => n.ref === r);
-            return { ref: r, name: same[0]!.name, awards: same.reduce((sum, n) => sum + n.awards, 0) };
-          }),
-        },
+        { found: false as const, candidates: candidates.sort((a, b) => b.awards - a.awards).slice(0, 20).map(({ ref, name, country, awards, amount_eur }) => ({ ref, name, country, awards, amount_eur })) },
         { notes: ["The name fits several recipients. Ask again with one of these refs."] },
       );
-    ref = parseRef(only)!;
+    }
   }
+  const [known] = await total(env, [ref]);
+  if (!known) throw unknown();
 
   const select = <T>(sql: (where: string) => string) => {
     const query = new Query();
-    return query.all<T>(env.DB, sql(`WHERE ${refCondition(ref, query.bind)}`));
+    return query.all<T>(env.DB, sql(`WHERE a.recipient_key = ${query.bind(ref)}`));
   };
-  const [latest, years, funders] = await Promise.all([
-    select<AwardRow>((where) => `SELECT ${COLUMNS} ${FROM} ${where} ORDER BY a.awarded_at DESC, a.amount DESC LIMIT ${LATEST}`),
-    select<{ year: string | null; currency: string; awards: number; amount: number }>(
-      (where) => `SELECT substr(a.awarded_at,1,4) AS year, a.currency, count(*) AS awards, round(sum(a.amount),2) AS amount
-        FROM awards a ${where} GROUP BY 1, 2 ORDER BY 1 DESC`,
-    ),
-    select<{ funder: string; country: string; currency: string; awards: number; amount: number }>(
-      (where) => `SELECT a.funder, a.country, a.currency, count(*) AS awards, round(sum(a.amount),2) AS amount
-        FROM awards a ${where} GROUP BY 1, 2, 3 ORDER BY amount DESC LIMIT 25`,
-    ),
+  const sums = `count(*) AS awards, round(sum(a.amount),2) AS amount, round(sum(a.amount_eur),2) AS amount_eur`;
+  const [latest, currencies, years, funders] = await Promise.all([
+    select<AwardRow>((where) => `SELECT ${COLUMNS} ${FROM} ${where} ORDER BY a.award_year DESC, a.awarded_at DESC, a.amount DESC LIMIT ${LATEST}`),
+    select((where) => `SELECT a.currency, ${sums} FROM awards a ${where} GROUP BY 1 ORDER BY amount_eur DESC`),
+    select((where) => `SELECT a.award_year AS year, count(*) AS awards, round(sum(a.amount_eur),2) AS amount_eur FROM awards a ${where} GROUP BY 1 ORDER BY 1 DESC`),
+    select((where) => `SELECT a.funder, a.country, a.currency, ${sums} FROM awards a ${where} GROUP BY 1, 2, 3 ORDER BY amount_eur DESC LIMIT 25`),
   ]);
-  const newest = latest[0];
-  if (!newest) throw unknown();
-
-  const totals = new Map<string, { currency: string; awards: number; amount: number }>();
-  for (const y of years) {
-    const total = totals.get(y.currency) ?? { currency: y.currency, awards: 0, amount: 0 };
-    total.awards += y.awards;
-    total.amount += y.amount;
-    totals.set(y.currency, total);
-  }
-  for (const total of totals.values()) total.amount = Math.round(total.amount * 100) / 100;
   return answer(
     {
       found: true as const,
-      name: newest.recipient,
-      number: newest.recipient_id,
-      country: newest.recipient_country,
-      ref: newest.ref,
-      page: recipientPage(newest.ref),
-      totals: [...totals.values()],
+      ...known,
+      page: recipientPage(ref),
+      by_currency: currencies,
       by_year: years,
       by_funder: funders,
       latest_awards: latest.map(toAward),
     },
-    {
-      notes: [
-        "Totals cover the awards in this registry, which may not be every grant the organization has received.",
-        ...(totals.size > 1 ? ["Currencies are kept apart and never added together."] : []),
-      ],
-    },
+    { notes: ["Totals cover the awards in this registry, which may not be every grant the organization has received.", EURO_NOTE] },
   );
 }
+
+interface Recipient {
+  ref: string;
+  name: string;
+  country: string | null;
+  type: string;
+  region: string | null;
+  awards: number;
+  amount_eur: number | null;
+  first_year: number | null;
+  last_year: number | null;
+}
+
+const total = (env: Env, refs: string[]): Promise<Recipient[]> => {
+  const query = new Query();
+  return query.all(
+    env.DB,
+    `SELECT key AS ref, name, country, type, region, awards, amount_eur, first_year, last_year
+     FROM recipients WHERE key IN ${query.bindList(refs)}`,
+  );
+};

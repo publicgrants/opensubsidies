@@ -31,10 +31,11 @@ pnpm wrangler d1 execute whogotgrants-registry --remote --file ../registry/schem
 pnpm wrangler d1 execute whogotgrants-registry --remote --file sql/search.sql
 pnpm wrangler vectorize create whogotgrants-grants --dimensions 1024 --metric cosine
 pnpm wrangler vectorize create-metadata-index whogotgrants-grants --property-name country --type string
+pnpm wrangler vectorize create-metadata-index whogotgrants-grants --property-name closes --type number
 pnpm deploy:worker
 ```
 
-Create the metadata index before the first deploy. Vectorize leaves vectors that were added earlier out of filtered searches.
+Create the metadata indexes before the first deploy. Vectorize leaves vectors that were added earlier out of filtered searches.
 
 Apply `sql/search.sql` before the first registry load. Its triggers fill the keyword index as grants come in. If grants were loaded first, run `INSERT INTO grants_fts(grants_fts) VALUES('rebuild')` once.
 
@@ -42,7 +43,7 @@ Then turn on the routes in `wrangler.jsonc`.
 
 ## How it stays current
 
-The registry jobs only write `grants`, `awards`, `sources` and `refresh_runs`. Every ten minutes the Worker (`src/sync.ts`)
+The registry jobs know nothing about this Worker. A new row in `refresh_runs` tells it that a load is complete. Every ten minutes the Worker (`src/sync.ts`)
 
 - rebuilds the totals and name lists of each country that has a newer awards load, and
 - adds new and changed grants to the vector index, 1,000 at a time.
@@ -54,4 +55,5 @@ Without the AI and Vectorize bindings, or when they fail, search uses keywords o
 - A search returns at most 1,000 rows. Some sources don't allow their records to be passed on in bulk, so there are no downloads here.
 - Each record names its source and the source's license. Each answer has our own license (CC BY 4.0) and credit.
 - 60 calls a minute per address. Claude's servers share addresses, so they have a limit of their own.
+- Amounts are shown in their own currency and in euro (`amount_eur`, from the registry). Totals and comparisons use euro.
 - Links point to `/grants/{id}` and `/recipients/{ref}` on the site. Keep those addresses, or change `src/config.ts`.

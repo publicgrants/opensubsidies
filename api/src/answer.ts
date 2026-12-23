@@ -30,6 +30,9 @@ export function answer<T>(data: T, extra: { paging?: Paging; notes?: string[] } 
   };
 }
 
+export const EURO_NOTE =
+  "amount_eur is converted at the European Central Bank's average rate for the year of the award. Awards without a year have none and are left out of totals in euro.";
+
 export interface SourceRow {
   source_name: string | null;
   source_url: string | null;

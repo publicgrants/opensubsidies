@@ -23,6 +23,9 @@ const tooDeep = { error: `A search returns at most ${MAX_ROWS} rows in all. Narr
 
 export const GRANT_STATUS = ["open", "forthcoming", "closed", "unknown"] as const;
 
+export const APPLICANTS = ["company", "nonprofit", "public", "research", "person"] as const;
+const schemeCode = text(100).describe("The source's own code for a call or programme, such as an EU topic id. Grants and awards of the same call share it.");
+
 export const SearchGrants = z
   .strictObject({
     q: text(500).optional().describe("What the grant should be about, in any language. A few words or a full sentence."),
@@ -32,6 +35,11 @@ export const SearchGrants = z
       .enum([...GRANT_STATUS, "any"])
       .default("open")
       .describe("open: takes applications now. forthcoming: opens later. unknown: the source doesn't say."),
+    applicant: z
+      .enum(APPLICANTS)
+      .optional()
+      .describe("Who applies. Leaves out grants that are only for others. Grants that don't say who can apply are kept, with applicants null."),
+    scheme_code: schemeCode.optional(),
     closes_before: z.iso.date().optional().describe("Only grants with a deadline on or before this date, YYYY-MM-DD."),
     closes_after: z.iso.date().optional().describe("Only grants with a deadline on or after this date, YYYY-MM-DD."),
     ...paging,
@@ -47,18 +55,16 @@ export const SearchAwards = z
     recipient: text(200).optional().describe("Name of the organization that got the money, or its ref."),
     funder: text(200).optional().describe("Name of the organization that gave the money."),
     scheme: text(200).optional().describe("Name of the grant scheme or programme."),
+    scheme_code: schemeCode.optional(),
     country: country.optional(),
     year_from: year.optional().describe("First award year to include."),
     year_to: year.optional().describe("Last award year to include."),
-    min_amount: z.coerce.number().min(0).optional().describe("Smallest amount, in each award's own currency."),
-    sort: z
-      .enum(["newest", "largest"])
-      .default("newest")
-      .describe("largest compares amounts as numbers, so use it with one country, where the currency is the same."),
+    min_amount_eur: z.coerce.number().min(0).optional().describe("Smallest amount, in euro."),
+    sort: z.enum(["newest", "largest"]).default("newest").describe("largest compares the amounts in euro."),
     ...paging,
   })
-  .refine((v) => v.recipient || v.funder || v.scheme || v.country, {
-    error: "Give at least one of recipient, funder, scheme or country.",
+  .refine((v) => v.recipient || v.funder || v.scheme || v.scheme_code || v.country, {
+    error: "Give at least one of recipient, funder, scheme, scheme_code or country.",
   })
   .refine(withinReach, tooDeep);
 
@@ -71,19 +77,15 @@ export const GetStatistics = z
     group_by: z
       .enum(["country", "funder", "year", "recipient"])
       .default("country")
-      .describe("What each row of the answer stands for. recipient gives the organizations that got most in one country."),
+      .describe("What each row of the answer stands for. recipient gives the organizations that got most."),
     country: country.optional(),
     funder: text(200).optional().describe("Name of one funder."),
     year_from: year.optional().describe("First award year to include."),
     year_to: year.optional().describe("Last award year to include."),
     limit: z.coerce.number().int().min(1).max(MAX_PER_PAGE).default(25).describe("Most rows to return."),
   })
-  .refine((v) => v.group_by !== "funder" || v.country || v.funder, {
-    error: "Grouping by funder needs a country, because funders pay in different currencies.",
-    path: ["country"],
-  })
-  .refine((v) => v.group_by !== "recipient" || (v.country && !v.funder && !v.year_from && !v.year_to), {
-    error: "Grouping by recipient needs a country and covers all its years and funders. For one funder or year, search awards with sort=largest.",
+  .refine((v) => v.group_by !== "recipient" || (!v.funder && !v.year_from && !v.year_to), {
+    error: "Grouping by recipient covers all funders and years. For one funder or some years, search awards with sort=largest.",
     path: ["group_by"],
   });
 

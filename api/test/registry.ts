@@ -27,6 +27,9 @@ function d1(sqlite: DatabaseSync): D1Database {
   } as unknown as D1Database;
 }
 
+/** Kroner per euro, a round number so that the tests can be read. */
+const RATES = new Map([["NOK", new Map([[2023, 10], [2024, 10], [2025, 10]])]]);
+
 type Row = Record<string, unknown>;
 
 /** A registry filled the way the refresh jobs fill it. */
@@ -38,7 +41,7 @@ export async function registry() {
   const load = (feed: "grants" | "awards", country: string, rows: Row[], now = "2026-12-20T05:00:00.000Z") =>
     save(
       { query: async (sql: string) => sqlite.prepare(sql).all() },
-      { feed, country, records: rows.map((row) => toRecord(feed, country, row)), snapshot: new Set(), now },
+      { feed, country, records: rows.map((row) => toRecord(feed, country, row, RATES)), snapshot: new Set(), now, rates: RATES },
     );
   const get = async (path: string, init?: RequestInit) => {
     const response = await fetchApi(env, path, init);

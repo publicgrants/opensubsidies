@@ -48,14 +48,17 @@ test("dates decide the status, not the last refresh", async () => {
 
 test("meaning and words are combined, and search survives without the vector index", async () => {
   await r.load("grants", "GB", [grant("a", { title: "Ocean energy" }), grant("b", { title: "Offshore wind" })]);
-  const index = new Map<string, string>();
+  await r.load("grants", "EU", [grant("old", { source: "eu-portal", status: "closed", closes_at: "2020-01-01" })]);
+  const index = new Map<string, { country: string; closes: number }>();
   r.env.AI = { run: async (_: string, { text }: { text: string[] }) => ({ data: text.map(() => [1]) }) } as never;
   r.env.VECTORS = {
-    upsert: async (rows: { id: string; metadata: { country: string } }[]) => rows.forEach((v) => index.set(v.id, v.metadata.country)),
-    query: async () => ({ matches: [...index.keys()].map((id) => ({ id })) }),
+    upsert: async (rows: { id: string; metadata: { country: string; closes: number } }[]) => rows.forEach((v) => index.set(v.id, v.metadata)),
+    query: async (_: number[], { filter }: { filter: { closes: { $gte: number } } }) => ({
+      matches: [...index].filter(([, v]) => v.closes >= filter.closes.$gte).map(([id]) => ({ id })),
+    }),
   } as never;
   await sync(r.env);
-  expect([...index.values()]).toEqual(["GB", "GB"]);
+  expect([...index.values()].map((v) => v.closes)).toEqual([20990301, 20990301, 20200101]);
   expect(titles((await r.get("/api/v1/grants?q=wind")).body)).toEqual(["Offshore wind", "Ocean energy"]);
 
   // Nothing changed, so nothing is embedded again.
@@ -64,41 +67,62 @@ test("meaning and words are combined, and search survives without the vector ind
   expect(titles((await r.get("/api/v1/grants?q=wind")).body)).toEqual(["Offshore wind"]);
 });
 
+test("grants say who can apply, and lead to the awards given under them", async () => {
+  await r.load("grants", "EU", [
+    grant("a", { source: "eu-portal", title: "For companies", scheme_code: "HORIZON-1", applicants: ["company"], description: "All about hydrogen valleys" }),
+    grant("b", { source: "eu-portal", title: "For universities", applicants: ["research"] }),
+    grant("c", { source: "eu-portal", title: "Does not say" }),
+  ]);
+  await r.load("awards", "EU", [award("1", { source: "cordis", scheme_code: "HORIZON-1", amount: 50, currency: "EUR" })]);
+  await sync(r.env);
+  expect(titles((await r.get("/api/v1/grants?applicant=company")).body)).toEqual(["For companies", "Does not say"]);
+  expect(titles((await r.get("/api/v1/grants?q=hydrogen")).body)).toEqual(["For companies"]);
+  const { data } = (await r.get("/api/v1/grants/EU/eu-portal/a")).body;
+  expect(data).toMatchObject({ applicants: ["company"], description: "All about hydrogen valleys" });
+  expect(data.awards).toEqual({ count: 1, amount_eur: 50, first_year: 2025, last_year: 2025 });
+  expect((await r.get("/api/v1/awards?scheme_code=HORIZON-1")).body.data).toHaveLength(1);
+});
+
 test("awards are found by name, number and ref, and namesakes stay apart", async () => {
   await r.load("awards", "NO", [
     award("1"),
     award("2", { recipient: "Havkraft Nord AS", recipient_id: "987654321", amount: 5000 }),
     award("3", { recipient: "Havkraft Invest", recipient_id: null, amount: 70 }),
-    award("4", { recipient: "Havkraft Europa", recipient_id: "HRB 77", recipient_country: "DE;HU" }),
+    award("4", { recipient: "Havkraft Scotland", recipient_id: "SC 123456", recipient_country: "GB" }),
   ]);
   await sync(r.env);
   const count = async (recipient: string) =>
     (await r.get(`/api/v1/awards?recipient=${encodeURIComponent(recipient)}`)).body.data.length;
   expect(await count("havkraft")).toBe(4);
-  expect(await count("DE:HRB 77")).toBe(1);
+  expect(await count("SC123456")).toBe(1);
+  expect(await count("NO912345678MVA")).toBe(1);
+  expect(await count("NO:NO912345678MVA")).toBe(1);
   expect(await count("912 345 678")).toBe(1);
   expect(await count("no:912345678")).toBe(1);
-  expect(await count("name:Havkraft Invest")).toBe(1);
+  expect(await count("name:NO:havkraft-invest")).toBe(1);
 
   const many = (await r.get("/api/v1/recipients/havkraft")).body;
   expect(many.data.found).toBe(false);
   expect(many.data.candidates).toHaveLength(4);
   for (const { ref } of many.data.candidates) expect((await r.get(`/api/v1/recipients/${encodeURIComponent(ref)}`)).body.data.ref).toBe(ref);
-  expect((await r.get("/api/v1/recipients/Havkraft%20AS")).body.data.number).toBe("912345678");
+  expect((await r.get("/api/v1/recipients/Havkraft%20AS")).body.data.ref).toBe("NO:912345678");
   expect((await r.get("/api/v1/recipients/nobody")).status).toBe(404);
 });
 
-test("a recipient's totals keep currencies apart", async () => {
+test("one company from two registers is one recipient, with a total in euro", async () => {
   await r.load("awards", "NO", [award("1"), award("2", { amount: 500, awarded_at: "2024" })]);
-  await r.load("awards", "EU", [award("9", { source: "cordis", funder: "Horizon Europe", amount: 30, currency: "EUR" })]);
+  await r.load("awards", "EU", [award("9", { source: "cordis", funder: "Horizon Europe", recipient_id: "NO912345678MVA", amount: 30, currency: "EUR" })]);
   await sync(r.env);
   const { data } = (await r.get("/api/v1/recipients/NO:912345678")).body;
-  expect(data.totals).toEqual(
-    expect.arrayContaining([
-      { currency: "NOK", awards: 2, amount: 1500 },
-      { currency: "EUR", awards: 1, amount: 30 },
-    ]),
-  );
+  expect(data).toMatchObject({ awards: 3, amount_eur: 180, first_year: 2024, last_year: 2025 });
+  expect(data.by_currency).toEqual([
+    { currency: "NOK", awards: 2, amount: 1500, amount_eur: 150 },
+    { currency: "EUR", awards: 1, amount: 30, amount_eur: 30 },
+  ]);
+  const worldwide = (await r.get("/api/v1/statistics?group_by=recipient")).body.data;
+  expect(worldwide).toMatchObject([{ ref: "NO:912345678", amount_eur: 180 }]);
+  const norwegianMoney = (await r.get("/api/v1/statistics?group_by=recipient&country=NO")).body.data;
+  expect(norwegianMoney).toMatchObject([{ ref: "NO:912345678", amount_eur: 150 }]);
 });
 
 test("years include both ends, also for dates with only a year", async () => {
@@ -112,7 +136,7 @@ test("years include both ends, also for dates with only a year", async () => {
   const { data } = (await r.get("/api/v1/awards?country=NO&year_from=2024&year_to=2025")).body;
   expect(data.map((a: { date: string }) => a.date)).toEqual(["2025-12-31", "2024"]);
   const years = (await r.get("/api/v1/statistics?group_by=year&year_from=2024&year_to=2025")).body.data;
-  expect(years.map((y: { year: string }) => y.year)).toEqual(["2025", "2024"]);
+  expect(years.map((y: { year: number }) => y.year)).toEqual([2025, 2024]);
 });
 
 test("a funder is found in another form of its name", async () => {
@@ -128,11 +152,11 @@ test("summaries follow each new load", async () => {
   await r.load("awards", "NO", [award("1", { amount: 9 }), award("2", { recipient: "Ny AS", recipient_id: "911111111" })], "2026-12-21T05:00:00.000Z");
   await sync(r.env);
   expect((await r.get("/api/v1/statistics")).body.data).toEqual([
-    { country: "NO", currency: "NOK", awards: 2, amount: 1009, largest_award: 1000 },
+    { country: "NO", awards: 2, amount_eur: 100.9, largest_award_eur: 100, currency: "NOK", amount: 1009 },
   ]);
-  expect((await r.get("/api/v1/statistics?group_by=recipient&country=NO")).body.data[0].recipient).toBe("Ny AS");
+  expect((await r.get("/api/v1/statistics?group_by=recipient&country=NO")).body.data[0].name).toBe("Ny AS");
   expect((await r.get("/api/v1/statistics?group_by=funder&funder=enova")).body.data[0].amount).toBe(1009);
-  expect((await r.get("/api/v1/coverage")).body.data.countries[0].awards).toMatchObject({ count: 2, first_year: "2025" });
+  expect((await r.get("/api/v1/coverage")).body.data.countries[0].awards).toMatchObject({ count: 2, first_year: 2025 });
 });
 
 test("a wrong question is answered with what to change", async () => {
@@ -141,7 +165,7 @@ test("a wrong question is answered with what to change", async () => {
     ["/api/v1/grants?country=Norway", 400, /two-letter code/],
     ["/api/v1/grants?page=11&per_page=100", 400, /at most 1000 rows/],
     ["/api/v1/awards", 400, /at least one of/],
-    ["/api/v1/statistics?group_by=funder", 400, /needs a country/],
+    ["/api/v1/statistics?group_by=recipient&year_from=2024", 400, /covers all funders and years/],
     ["/api/v1/grants/NO/none", 404, /No grant has the id/],
     ["/api/v1/grants/%E0%A4%A", 400, /not encoded correctly/],
     ["/api/v2", 404, /nothing at/],
