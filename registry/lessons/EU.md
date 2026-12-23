@@ -1,5 +1,8 @@
 # Lessons for the EU
 
+- **2026-12-23. Self-employed experts are listed as companies**, often surname first ("ROSSI MARIA"). Works: `isPerson()`.
+- **2026-12-23. Budget codes in the funder names** come in several forms ("O.0.1 - ", "1.0.1OTH - "). Works: remove everything
+  before the first dash when it has a digit. "DA/JU/EUI - " is part of the name.
 - **2026-12-23. The portal lists twice as many open calls as there are.** About half have a deadline that has passed.
   Works: check the deadline and not only the status. Guard: `topic()`, with a test.
 - **2026-12-23. An organisation can have several lines in one project.** Works: add them up to one award.

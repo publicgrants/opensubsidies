@@ -1,5 +1,7 @@
 # Lessons for Spain
 
+- **2026-12-23. Funder names start with a level of government** ("ESTADO", "LOCAL") and sometimes repeat themselves.
+  Works: remove the level and the repetition.
 - **2026-12-23. The firewall answers "slow down" with a web page and status 200**, which looked like broken data.
   It happened when both Spanish jobs ran at once with four requests at a time.
   Works: treat a web page as "try again", wait, and make two requests at a time.

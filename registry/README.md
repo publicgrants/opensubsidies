@@ -49,6 +49,8 @@ node run.mjs US grants --out us.jsonl   # also save the rows to a file
   The running year uses last year's average until its own is out in January.
 - `recipient_key` is the same for a company in every source that gives its
   number. Without a number it is made from the name.
+- Private persons and one-person businesses are left out before anything is
+  written (`persons.mjs`). Every run reports how many awards that was.
 - `recipients` has one row per company and is updated by every awards run,
   before the run is recorded in `refresh_runs`.
 - `funders`, `funder_names`, `grant_texts` and the `funder_id` columns are not
@@ -94,8 +96,12 @@ Run the job again: it writes only what is still missing.
 - Canada: the grants list is from July 2025 and has no deadlines.
 - Spain: calls registered in the last 45 days, awards from the last 90.
 - United States: awards arrive in USAspending months late.
-- Norway: associations and public bodies are left out by legal form. Recipients
-  that are no longer in the company register have `recipient_type` unknown.
+- Norway: one-person businesses, associations and public bodies are left out by
+  legal form. Recipients that are no longer in the company register are kept only
+  with a legal form in their name, and have `recipient_type` unknown.
+- People are recognised by their name in Canada, the EU data and the UK, which is
+  not exact. A few small companies are lost, and sole traders whose business name
+  has a trade in it ("Jane Example Painting") are kept.
 - Canada: some departments report an agreement twice under different numbers.
   The clear cases are merged; perhaps 0.5% of the total is still counted twice.
 - Australia is left out: GrantConnect blocks cloud servers.

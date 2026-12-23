@@ -1,5 +1,9 @@
 # Lessons for Canada
 
+- **2026-12-23. "Batch report" is not a company** but the sum of many small awards. Works: leave it out.
+- **2026-12-23. Couples and sole traders are listed under their own names, with a business number.**
+  Works: leave out names with a given name and no business word, and names of up to three words with no business word.
+  Known gap: "Jane Example Painting" is kept, and a few small shops are lost.
 - **2026-12-23. Changed agreements were counted several times**, about 4 billion dollars too much. Many departments
   give an amendment a new reference number. Didn't work: matching on the reference number.
   Works: matching on agreement number and recipient. Guard: `currentAgreements()`, with a test.

@@ -14,6 +14,7 @@ import fs from "node:fs";
 import { parseArgs } from "node:util";
 import * as journal from "./journal.mjs";
 import { TODAY, hosts, setPace } from "./lib.mjs";
+import { isPerson } from "./persons.mjs";
 import { loadRates } from "./rates.mjs";
 import { d1, save, toRecord } from "./store.mjs";
 
@@ -64,10 +65,12 @@ async function refresh() {
       if (currency !== "EUR") rates.set(currency, await loadRates(currency));
 
   const records = new Map();
+  let persons = 0;
   for (const row of found) {
     const record = toRecord(feed, country, row, rates);
     if (records.has(record.id)) throw new Error(`Two rows with the id ${record.id}`);
-    records.set(record.id, record);
+    if (feed === "awards" && isPerson(record)) persons++;
+    else records.set(record.id, record);
   }
   const rows = [...records.values()];
 
@@ -81,6 +84,7 @@ async function refresh() {
     report.push(`| ${source} | ${group.length.toLocaleString("en")} | ${cells.join(" | ")} |`);
   }
   report.push("");
+  if (persons) report.push(`Left out ${persons.toLocaleString("en")} awards to people, or to businesses that may be one person.`, "");
   if (values.out) fs.writeFileSync(values.out, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
 
   run.stats = journal.describe(rows);

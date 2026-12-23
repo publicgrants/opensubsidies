@@ -165,6 +165,7 @@ export function text(value, max = Infinity) {
   // Twice: several sources escape their HTML once more (&amp;lt;p&amp;gt;).
   const s = decode(decode(String(value)))
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<\/?[a-z][^>]*>(?=[.,;:)!?])/gi, "")
     .replace(/<\/?[a-z][^>]*>/gi, " ")
     .replace(/[\u0000-\u001f\u007f\s]+/g, " ")
     .trim();
@@ -173,7 +174,24 @@ export function text(value, max = Infinity) {
 }
 
 /** A short summary for lists and the full text. D1 refuses rows that need a statement over 100 KB. */
-export const prose = (value) => ({ summary: text(value, 600), description: text(value, 30_000) });
+export const prose = (value) => ({ summary: text(value, 600), description: paragraphs(value, 30_000) });
+
+/** Like text(), but keeps the line breaks between paragraphs and list items. */
+export function paragraphs(value, max = Infinity) {
+  if (value === null || value === undefined) return null;
+  const html = decode(decode(String(value))).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ");
+  // In HTML a line break in the source is only a space.
+  const lines = html
+    .replace(/<(p|br|div|li)\b/i.test(html) ? /\s+/g : /<[^>]*>/g, (s) => s.replace(/\s+/g, " "))
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<br\b[^>]*>|<\/(p|div|li|ul|ol|h[1-6]|tr|table)>/gi, "\n")
+    .split(/\r\n|\r|\n/)
+    .map((line) => text(line))
+    .filter((line) => line && line !== "-");
+  const s = lines.join("\n");
+  if (!s) return null;
+  return s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, "")}…`;
+}
 
 /** A positive number, or null. Sources write "0" for "not stated". */
 export function amount(value) {

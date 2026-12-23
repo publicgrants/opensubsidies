@@ -3,8 +3,8 @@
  * Grants: the open schemes on virkely.no, which are checked against each
  * funder's own page.
  * Awards: Støtteregisteret (every registered state-aid award) plus Innovasjon
- * Norge's own, more complete file. Companies only: associations and public
- * bodies are left out by their legal form in the company register. The rules against counting an award twice
+ * Norge's own, more complete file. Companies only: one-person businesses,
+ * associations and public bodies are left out by their legal form in the company register. The rules against counting an award twice
  * are the ones virkely-dashboard uses (scripts/norway/fetch-awards.mjs).
  */
 import fs from "node:fs";
@@ -90,9 +90,10 @@ async function* registerRows(file) {
   if (!total || seen !== total) throw new Error(`Støtteregisteret: read ${seen} of ${total ?? "?"} awards`);
 }
 
-// Legal forms that are not companies: associations, foundations, housing
-// associations and condominiums, then municipalities, the state and the church.
-const NOT_COMPANY = new Set(["FLI", "STI", "BRL", "ESEK", "SAM", "KOMM", "FYLK", "STAT", "ORGL", "KF", "FKF", "IKS", "KIRK", "SÆR", "ADOS"]);
+// Legal forms that are not companies: one-person businesses, which carry their
+// owner's name, then associations, foundations, housing associations and
+// condominiums, then municipalities, the state and the church.
+const NOT_COMPANY = new Set(["ENK", "FLI", "STI", "BRL", "ESEK", "SAM", "KOMM", "FYLK", "STAT", "ORGL", "KF", "FKF", "IKS", "KIRK", "SÆR", "ADOS"]);
 
 /** Company number → { company, region } for everyone in the company register. */
 async function companyRegister() {

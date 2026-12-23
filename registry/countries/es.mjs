@@ -35,7 +35,7 @@ export function applicants(groups) {
   });
 }
 
-const organ = (o) => text([o.nivel3, o.nivel2].filter(Boolean).join(", "));
+const organ = (o) => text([...new Set([o.nivel3, o.nivel2])].filter(Boolean).join(", "));
 
 async function* grants({ since }) {
   // 3 = small businesses and self-employed, 4 = large companies.
@@ -84,7 +84,8 @@ async function* awards({ since }) {
     yield {
       native: a.codConcesion,
       source: "bdns",
-      funder: text(a.convocante),
+      // Without the level of government in front, and without a body named twice.
+      funder: text(a.convocante?.replace(/^(ESTADO|AUTONOMICA|LOCAL|OTROS)\s+/, "").trim().replace(/^(.+)\s+\1$/, "$1")),
       scheme: text(a.convocatoria, 300),
       scheme_code: a.numeroConvocatoria ? String(a.numeroConvocatoria) : null,
       title: null,

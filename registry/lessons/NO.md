@@ -1,5 +1,7 @@
 # Lessons for Norway
 
+- **2026-12-23. One-person businesses (ENK) carry their owner's name**, 24,500 rows. Recipients the company register no
+  longer knows are often closed ones. Works: leave out ENK, and keep unknown ones only with a legal form in the name (AS, DA, SA).
 - **2026-12-23. Awards went to associations and public bodies too** (44,000 rows to associations alone).
   Støtteregisteret doesn't say what kind of organisation the recipient is.
   Works: look up the legal form in the company register. Guard: `NOT_COMPANY` in `countries/no.mjs`.
