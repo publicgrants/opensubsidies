@@ -55,11 +55,14 @@ const TEXT_LENGTH = 2000;
 export async function indexGrants(env: Env): Promise<number> {
   const { AI, VECTORS } = env;
   if (!AI || !VECTORS) return 0;
+  // The ids are picked first, so that the long texts of all grants aren't read and sorted to find a few.
   const { results: pending } = await env.DB.prepare(
-    `SELECT g.id, g.country, g.funder, g.title, ifnull(g.description, g.summary) AS text, g.closes_at, g.fetched_at FROM grants g
-     LEFT JOIN grant_vectors v ON v.grant_id = g.id
-     WHERE v.fetched_at IS NOT g.fetched_at
-     ORDER BY g.status = 'closed', g.id LIMIT ${PER_RUN}`,
+    `SELECT id, country, funder, title, substr(ifnull(description, summary), 1, ${TEXT_LENGTH}) AS text, closes_at, fetched_at
+     FROM grants WHERE id IN (
+       SELECT g.id FROM grants g LEFT JOIN grant_vectors v ON v.grant_id = g.id
+       WHERE v.fetched_at IS NOT g.fetched_at
+       ORDER BY g.status = 'closed', g.id LIMIT ${PER_RUN}
+     )`,
   ).all<{ id: string; country: string; funder: string; title: string; text: string | null; closes_at: string | null; fetched_at: string }>();
 
   for (let i = 0; i < pending.length; i += PER_CALL) {
@@ -69,11 +72,12 @@ export async function indexGrants(env: Env): Promise<number> {
     const ids = await Promise.all(batch.map((g) => vectorId(g.id)));
     await VECTORS.upsert(batch.map((g, n) => ({ id: ids[n]!, values: vectors[n]!, metadata: { country: g.country, closes: deadlineNumber(g.closes_at) } })));
     // Noted only after the index has them, so a failed run is picked up by the next.
-    await env.DB.batch(
-      batch.map((g, n) =>
-        env.DB.prepare("INSERT OR REPLACE INTO grant_vectors (grant_id, vector_id, fetched_at) VALUES (?1, ?2, ?3)").bind(g.id, ids[n]!, g.fetched_at),
-      ),
-    );
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO grant_vectors (grant_id, vector_id, fetched_at)
+       SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?1)`,
+    )
+      .bind(JSON.stringify(batch.map((g, n) => [g.id, ids[n], g.fetched_at])))
+      .run();
   }
   return pending.length;
 }

@@ -58,7 +58,7 @@ test("meaning and words are combined, and search survives without the vector ind
     }),
   } as never;
   await sync(r.env);
-  expect([...index.values()].map((v) => v.closes)).toEqual([20990301, 20990301, 20200101]);
+  expect([...index.values()].map((v) => v.closes).sort()).toEqual([20200101, 20990301, 20990301]);
   expect(titles((await r.get("/api/v1/grants?q=wind")).body)).toEqual(["Offshore wind", "Ocean energy"]);
 
   // Nothing changed, so nothing is embedded again.

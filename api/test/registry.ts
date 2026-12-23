@@ -10,13 +10,13 @@ const read = (path: string) => readFileSync(fileURLToPath(import.meta.resolve(pa
 
 /** D1 on top of Node's own SQLite, with the limits that matter here. */
 function d1(sqlite: DatabaseSync): D1Database {
-  const prepare = (sql: string, values: unknown[] = []) => ({
-    bind: (...bound: unknown[]) => prepare(sql, bound),
-    all: async () => {
+  const prepare = (sql: string, values: unknown[] = []): { bind: unknown; all: unknown; run: unknown } => {
+    const all = async () => {
       if (values.length > 100) throw new Error("D1 allows 100 values per statement");
       return { results: sqlite.prepare(sql).all(...(values as string[])) };
-    },
-  });
+    };
+    return { bind: (...bound: unknown[]) => prepare(sql, bound), all, run: all };
+  };
   return {
     prepare,
     batch: async (statements: { all(): Promise<unknown> }[]) => {
