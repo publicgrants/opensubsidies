@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whogotgrants-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "4597d627316d80f1d9a9747c89a45b15",
+  // Errors only. We promise not to keep what people search for, and a log line
+  // per call would have the full address.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+
+  // No address of its own. The site passes on /api, /api.md, /api/*, /mcp and
+  // /openapi.json through a service binding to "whogotgrants-api".
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // The registry database (registry/schema.sql, then sql/search.sql).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "whogotgrants-registry", "database_id": "1d3705e9-13f9-4477-acf1-146a0474b346" }
+  ],
+
+  // Search by meaning. Without these two, search uses keywords only.
+  "ai": { "binding": "AI" },
+  "vectorize": [{ "binding": "VECTORS", "index_name": "whogotgrants-grants" }],
+
+  // Calls per minute. Claude's servers share a few addresses, so they get their own limit.
+  "ratelimits": [
+    { "name": "PUBLIC_LIMIT", "namespace_id": "4101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "ASSISTANT_LIMIT", "namespace_id": "4102", "simple": { "limit": 1200, "period": 60 } }
+  ],
+
+  // Keeps the summaries and the search index in step with the registry loads.
+  "triggers": { "crons": ["*/10 * * * *"] }
+}
