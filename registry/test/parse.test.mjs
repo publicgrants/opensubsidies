@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TODAY, amount, isoDate, text } from "../lib.mjs";
+import { TODAY, amount, isoDate, paragraphs, text } from "../lib.mjs";
 import { currentAgreements } from "../countries/ca.mjs";
 import { company } from "../countries/es.mjs";
 import { companyId, topic } from "../countries/eu.mjs";
@@ -92,4 +92,11 @@ test("UKRI: a joint call has one lead funder", () => {
   assert.deepEqual(leadFunder(`${a("AHRC")} , ${a("MRC")}`), { funder: "AHRC", all: "AHRC, MRC" });
   assert.equal(leadFunder(`${a("AHRC")} , ${a("UK Research and Innovation")}`).funder, "UK Research and Innovation");
   assert.equal(leadFunder(null).funder, "UK Research and Innovation");
+});
+
+test("descriptions keep their paragraphs", () => {
+  assert.equal(paragraphs("<p>One  line.</p><ul><li>First</li><li>Second</li></ul>Last &amp; end"), "One line.\n- First\n- Second\nLast & end");
+  assert.equal(paragraphs("<p>One\nsentence with <a\nhref='x'>a link</a>.</p><p>Two</p>"), "One sentence with a link.\nTwo");
+  assert.equal(paragraphs("Plain\r\n\r\ntext"), "Plain\ntext");
+  assert.equal(paragraphs("  \n "), null);
 });

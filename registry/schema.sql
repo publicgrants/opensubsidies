@@ -89,6 +89,23 @@ CREATE TABLE IF NOT EXISTS refresh_runs (
   PRIMARY KEY (country, feed, finished_at)
 );
 
+-- The logbook the jobs learn from: every load, also those that failed. See journal.mjs.
+CREATE TABLE IF NOT EXISTS run_log (
+  country    TEXT NOT NULL,
+  feed       TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  seconds    INTEGER NOT NULL,
+  outcome    TEXT NOT NULL,        -- ok | failed
+  typical    INTEGER NOT NULL,     -- 0 = a one-time run back in time: says nothing about what is normal
+  accepted   INTEGER NOT NULL,     -- 1 = someone confirmed that unusual data was right
+  since      TEXT,                 -- start of the window, for sources that aren't read in full
+  error      TEXT,
+  stats      TEXT NOT NULL,        -- JSON, per source: rows, typical amount, how often each column is filled in
+  hosts      TEXT NOT NULL,        -- JSON, per server: requests, trouble, pause between requests
+  notes      TEXT NOT NULL,        -- JSON list: unusual, but no reason to stop
+  PRIMARY KEY (country, feed, started_at)
+);
+
 -- Name and terms of each source, kept in step with sources.mjs by every run.
 CREATE TABLE IF NOT EXISTS sources (
   source      TEXT PRIMARY KEY,

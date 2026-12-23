@@ -203,7 +203,7 @@ async function* transparencySystem() {
     rows.set(native, {
       native,
       source: "fts",
-      funder: prog.replace(/^[\d.]+\s*-\s*/, "") || "European Commission",
+      funder: prog.replace(/^(?=[^-]*\d)[A-Z\d.]+\s+-\s+/, "") || "European Commission",
       scheme: null,
       title: text(r[FTS.subject], 300),
       recipient,

@@ -49,12 +49,37 @@ node run.mjs US grants --out us.jsonl   # also save the rows to a file
   The running year uses last year's average until its own is out in January.
 - `recipient_key` is the same for a company in every source that gives its
   number. Without a number it is made from the name.
+- Private persons and one-person businesses are left out before anything is
+  written (`persons.mjs`). Every run reports how many awards that was.
 - `recipients` has one row per company and is updated by every awards run,
   before the run is recorded in `refresh_runs`.
 - `funders`, `funder_names`, `grant_texts` and the `funder_id` columns are not
   filled by these jobs.
 
+## How the jobs learn
+
+**From run to run, by themselves.** Every load writes a row to the logbook, the
+table `run_log`, and the next run reads the earlier ones first (`journal.mjs`):
+
+- After three good runs it knows what the source normally looks like. It stops
+  before writing when rows, filled-in columns or typical amounts are far off.
+- It asks a server more slowly after trouble, and faster again after five calm runs.
+- A window reaches back to the last run that worked, so missed runs leave no gap.
+
+A one-time run with a `since` date does not count as normal. When unusual data is
+right, run the workflow with "Write although the data looks unusual": that run
+becomes the new normal.
+
+**From problem to problem, in writing.** `lessons/` says per country what went wrong,
+what did not help, what works and what guards against it now. `REVIEW.md` is the
+routine in which Claude goes through the logbook and the failures, repairs the job
+and adds the lesson, as a pull request.
+
 ## When a run fails
+
+The first failure opens an issue with the error, what the logbook knows about it and
+the country's lessons. Later failures are added to it, and the first run that works
+closes it.
 
 A run writes only after the whole source has been read and checked. It stops,
 and leaves the data as it was, when a source returns far fewer rows than usual,
@@ -71,8 +96,12 @@ Run the job again: it writes only what is still missing.
 - Canada: the grants list is from July 2025 and has no deadlines.
 - Spain: calls registered in the last 45 days, awards from the last 90.
 - United States: awards arrive in USAspending months late.
-- Norway: associations and public bodies are left out by legal form. Recipients
-  that are no longer in the company register have `recipient_type` unknown.
+- Norway: one-person businesses, associations and public bodies are left out by
+  legal form. Recipients that are no longer in the company register are kept only
+  with a legal form in their name, and have `recipient_type` unknown.
+- People are recognised by their name in Canada, the EU data and the UK, which is
+  not exact. A few small companies are lost, and sole traders whose business name
+  has a trade in it ("Jane Example Painting") are kept.
 - Canada: some departments report an agreement twice under different numbers.
   The clear cases are merged; perhaps 0.5% of the total is still counted twice.
 - Australia is left out: GrantConnect blocks cloud servers.

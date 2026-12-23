@@ -5,7 +5,7 @@
  * Awards: Innovate UK's list of funded projects, companies only. The UK subsidy
  * database would add more, but refuses automated downloads.
  */
-import { amount, download, getText, isoDate, prose, requireColumns, sheetRows, slug, statusFromDates, text } from "../lib.mjs";
+import { amount, download, getText, isoDate, paragraphs, prose, requireColumns, sheetRows, slug, statusFromDates, text } from "../lib.mjs";
 
 const FIND = "https://www.find-government-grants.service.gov.uk";
 const UKRI = "https://www.ukri.org/opportunity/";
@@ -40,7 +40,7 @@ export function ukriOpportunities(html) {
       title: text(link[3]),
       lang: "en",
       summary: text(about, 600),
-      description: text(all ? `${about ?? ""} Funders: ${all}.` : about),
+      description: paragraphs(all ? `${about ?? ""}<p>Funders: ${all}.</p>` : about),
       url: link[1],
       status: status === "upcoming" ? "forthcoming" : statusFromDates(date("Opening date"), closes),
       opens_at: date("Opening date"),
