@@ -104,9 +104,10 @@ FROM awards a WHERE recipient_key IN (`, list, ") GROUP BY recipient_key",
 /**
  * @param db        { query(sql) → rows }
  * @param snapshot  sources that returned their full list in this run
+ * @param accept    write even when much has left a full list
  * @param rates     the rates toRecord used, stored so that amount_eur can be checked
  */
-export async function save(db, { feed, country, records, snapshot, now, rates = new Map() }) {
+export async function save(db, { feed, country, records, snapshot, now, accept = false, rates = new Map() }) {
   const known = await existing(db, feed, country);
   const fresh = new Set(records.map((r) => r.id));
   const gone = [...known.values()].filter(
@@ -117,7 +118,7 @@ export async function save(db, { feed, country, records, snapshot, now, rates = 
     const lost = gone.filter((r) => r.source === source).length;
     // Calls do close in groups, so small lists and grants get more room.
     const limit = feed === "grants" ? 0.5 : MAX_SHRINK;
-    if (before >= 20 && lost > before * limit)
+    if (!accept && before >= 20 && lost > before * limit)
       throw new Error(`${country} ${source}: ${lost} of ${before} known rows are missing from the source. Nothing was written.`);
   }
 

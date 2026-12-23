@@ -100,7 +100,7 @@ async function* awards({ since }) {
       });
       for (const a of res.results) {
         const value = amount(a["Award Amount"]);
-        if (!value || !a["Recipient Name"] || seen.has(a.generated_internal_id)) continue;
+        if (!value || !a["Recipient Name"] || /^(MULTIPLE|MISCELLANEOUS) /.test(a["Recipient Name"]) || seen.has(a.generated_internal_id)) continue;
         seen.add(a.generated_internal_id);
         yield {
           native: a.generated_internal_id,

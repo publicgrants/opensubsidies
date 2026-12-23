@@ -107,7 +107,7 @@ async function* awards() {
   for (const { key, row: r } of currentAgreements(rows)) {
     const value = amount(r.agreement_value);
     const recipient = text(r.recipient_legal_name?.split("|")[0]);
-    if (!value || !recipient) continue;
+    if (!value || !recipient || /^batch report/i.test(recipient)) continue; // a sum of many small awards
     yield {
       native: key,
       source: "proactive-disclosure",
