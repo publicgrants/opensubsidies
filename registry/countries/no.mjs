@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import readline from "node:readline";
 import { parse } from "csv-parse";
-import { amount, download, getJson, getText, isoDate, shortHash, text } from "../lib.mjs";
+import { amount, download, getJson, getText, isoDate, mapLimit, shortHash, text } from "../lib.mjs";
 
 const SCHEMES = "https://virkely.no/llms-full.txt";
 const REGISTER = "https://stotte.brreg.no/nb/oppslag";
@@ -45,17 +45,28 @@ export function schemeLine(line, funder) {
   };
 }
 
+/** The scheme's description, from the structured data on its page. */
+export function schemeSummary(html) {
+  for (const [, json] of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
+    const service = [JSON.parse(json)].flat().find((x) => x["@type"] === "GovernmentService");
+    if (service) return text(service.description);
+  }
+  return null;
+}
+
 async function* grants() {
   const page = await getText(SCHEMES);
   // The page also lists EU and UK schemes, under their own headings.
   const norway = page.split(/^## /m).find((s) => s.startsWith("Norge"));
   if (!norway) throw new Error("virkely.no: section Norge not found");
+  const rows = [];
   let funder = null;
   for (const line of norway.split("\n")) {
     if (line.startsWith("### ")) funder = line.slice(4).trim();
     const row = schemeLine(line, funder);
-    if (row) yield row;
+    if (row) rows.push(row);
   }
+  yield* mapLimit(rows, 6, async (row) => ({ ...row, summary: schemeSummary(await getText(row.url)) }));
 }
 
 /** The register is one large JSON file: read it an award at a time. */
