@@ -4,10 +4,16 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  "account_id": "4597d627316d80f1d9a9747c89a45b15",
   "observability": { "enabled": true },
 
-  // Add these when whogotgrants.com is in the same Cloudflare account. The site
-  // itself can be another Worker: these paths win over a custom domain.
+  // No public address until launch. The site's test version can still reach the
+  // Worker through a service binding to "whogotgrants-api".
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // Turn these on at launch: they make the API public. The site itself can be
+  // another Worker, because these paths win over a custom domain.
   // "routes": [
   //   { "pattern": "whogotgrants.com/api*", "zone_name": "whogotgrants.com" },
   //   { "pattern": "whogotgrants.com/mcp", "zone_name": "whogotgrants.com" },
@@ -16,7 +22,7 @@
 
   // The registry database (registry/schema.sql, then sql/search.sql).
   "d1_databases": [
-    { "binding": "DB", "database_name": "whogotgrants-registry", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "DB", "database_name": "whogotgrants-registry", "database_id": "1d3705e9-13f9-4477-acf1-146a0474b346" }
   ],
 
   // Search by meaning. Without these two, search uses keywords only.

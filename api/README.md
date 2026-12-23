@@ -23,7 +23,7 @@ The tests fill an in-memory SQLite database through `registry/store.mjs`, so the
 
 ## Set up
 
-Everything must be in the Cloudflare account that has the whogotgrants.com zone.
+The database, the vector index and its metadata indexes exist, in the Cloudflare account that has the whogotgrants.com zone. `wrangler.jsonc` points to them. To make them again from nothing:
 
 ```bash
 pnpm wrangler d1 create whogotgrants-registry            # put the id in wrangler.jsonc
@@ -32,14 +32,13 @@ pnpm wrangler d1 execute whogotgrants-registry --remote --file sql/search.sql
 pnpm wrangler vectorize create whogotgrants-grants --dimensions 1024 --metric cosine
 pnpm wrangler vectorize create-metadata-index whogotgrants-grants --property-name country --type string
 pnpm wrangler vectorize create-metadata-index whogotgrants-grants --property-name closes --type number
-pnpm deploy:worker
 ```
 
 Create the metadata indexes before the first deploy. Vectorize leaves vectors that were added earlier out of filtered searches.
 
 Apply `sql/search.sql` before the first registry load. Its triggers fill the keyword index as grants come in. If grants were loaded first, run `INSERT INTO grants_fts(grants_fts) VALUES('rebuild')` once.
 
-Then turn on the routes in `wrangler.jsonc`.
+`pnpm deploy:worker` puts the Worker online without a public address: only another Worker in the account can call it, through a service binding. To launch, turn on the routes in `wrangler.jsonc` and deploy again.
 
 ## How it stays current
 
