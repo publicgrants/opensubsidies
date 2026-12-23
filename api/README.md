@@ -38,7 +38,7 @@ Create the metadata indexes before the first deploy. Vectorize leaves vectors th
 
 Apply `sql/search.sql` before the first registry load. Its triggers fill the keyword index as grants come in. If grants were loaded first, run `INSERT INTO grants_fts(grants_fts) VALUES('rebuild')` once.
 
-`pnpm deploy:worker` puts the Worker online without a public address: only another Worker in the account can call it, through a service binding. To launch, turn on the routes in `wrangler.jsonc` and deploy again.
+Deploy with `pnpm deploy:worker`. The Worker has no address of its own. The site passes on `/api`, `/api.md`, `/api/*`, `/mcp` and `/openapi.json` to it through a service binding, with the original request, so the API is as public as the site is.
 
 ## How it stays current
 
@@ -55,4 +55,5 @@ Without the AI and Vectorize bindings, or when they fail, search uses keywords o
 - Each record names its source and the source's license. Each answer has our own license (CC BY 4.0) and credit.
 - 60 calls a minute per address. Claude's servers share addresses, so they have a limit of their own.
 - Amounts are shown in their own currency and in euro (`amount_eur`, from the registry). Totals and comparisons use euro.
+- Searches are not logged. Only errors are, so don't log addresses or parameters.
 - Links point to `/grants/{id}` and `/recipients/{ref}` on the site. Keep those addresses, or change `src/config.ts`.

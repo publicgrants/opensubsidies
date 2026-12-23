@@ -38,4 +38,8 @@ function server(env: Env): McpServer {
 
 /** A new server for each request: nothing is kept between calls. */
 export const handleMcp = (request: Request, env: Env): Promise<Response> =>
-  createMcpHandler(() => server(env), { responseMode: "json", onerror: (error) => console.error("mcp", error) }).fetch(request);
+  createMcpHandler(() => server(env), {
+    responseMode: "json",
+    // The message can quote the request, and with it what someone searched for.
+    onerror: (error) => console.error("mcp", error.name),
+  }).fetch(request);
