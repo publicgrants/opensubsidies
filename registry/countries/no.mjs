@@ -3,16 +3,19 @@
  * Grants: the open schemes on virkely.no, which are checked against each
  * funder's own page.
  * Awards: Støtteregisteret (every registered state-aid award) plus Innovasjon
- * Norge's own, more complete file. The rules against counting an award twice
+ * Norge's own, more complete file. Companies only: associations and public
+ * bodies are left out by their legal form in the company register. The rules against counting an award twice
  * are the ones virkely-dashboard uses (scripts/norway/fetch-awards.mjs).
  */
 import fs from "node:fs";
 import readline from "node:readline";
+import { createGunzip } from "node:zlib";
 import { parse } from "csv-parse";
-import { amount, download, getJson, getText, isoDate, mapLimit, shortHash, text } from "../lib.mjs";
+import { amount, download, getJson, getText, isoDate, mapLimit, prose, requireColumns, shortHash, text } from "../lib.mjs";
 
 const SCHEMES = "https://virkely.no/llms-full.txt";
 const REGISTER = "https://stotte.brreg.no/nb/oppslag";
+const COMPANIES = "https://data.brreg.no/enhetsregisteret/api/enheter/lastned/csv";
 const INNOVASJON_NORGE_FILE = "https://indatapublic.blob.core.windows.net/tildelingsrapport/Tildelinger.csv";
 const INNOVASJON_NORGE = "986399445";
 
@@ -33,7 +36,7 @@ export function schemeLine(line, funder) {
     source: "virkely",
     funder,
     title: text(title),
-    summary: null,
+    lang: "no",
     url,
     status: "open",
     opens_at: null,
@@ -46,10 +49,10 @@ export function schemeLine(line, funder) {
 }
 
 /** The scheme's description, from the structured data on its page. */
-export function schemeSummary(html) {
+export function schemeDescription(html) {
   for (const [, json] of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     const service = [JSON.parse(json)].flat().find((x) => x["@type"] === "GovernmentService");
-    if (service) return text(service.description);
+    if (service) return service.description ?? null;
   }
   return null;
 }
@@ -66,7 +69,7 @@ async function* grants() {
     const row = schemeLine(line, funder);
     if (row) rows.push(row);
   }
-  yield* mapLimit(rows, 6, async (row) => ({ ...row, summary: schemeSummary(await getText(row.url)) }));
+  yield* mapLimit(rows, 6, async (row) => ({ ...row, ...prose(schemeDescription(await getText(row.url))) }));
 }
 
 /** The register is one large JSON file: read it an award at a time. */
@@ -85,6 +88,23 @@ async function* registerRows(file) {
     } else buf.push(line);
   }
   if (!total || seen !== total) throw new Error(`Støtteregisteret: read ${seen} of ${total ?? "?"} awards`);
+}
+
+// Legal forms that are not companies: associations, foundations, housing
+// associations and condominiums, then municipalities, the state and the church.
+const NOT_COMPANY = new Set(["FLI", "STI", "BRL", "ESEK", "SAM", "KOMM", "FYLK", "STAT", "ORGL", "KF", "FKF", "IKS", "KIRK", "SÆR", "ADOS"]);
+
+/** Company number → { company, region } for everyone in the company register. */
+async function companyRegister() {
+  const file = await download(COMPANIES, "enheter.csv.gz");
+  const units = new Map();
+  for await (const r of fs.createReadStream(file).pipe(createGunzip()).pipe(parse({ columns: true, bom: true, relax_quotes: true, relax_column_count: true }))) {
+    if (!units.size) requireColumns(r, ["organisasjonsnummer", "organisasjonsform.kode", "forretningsadresse.kommunenummer"], "Enhetsregisteret");
+    const county = r["forretningsadresse.kommunenummer"]?.slice(0, 2);
+    units.set(r.organisasjonsnummer, { company: !NOT_COMPANY.has(r["organisasjonsform.kode"]), region: county ? `NO-${county}` : null });
+  }
+  if (units.size < 900_000) throw new Error(`Enhetsregisteret: only ${units.size} units`);
+  return units;
 }
 
 const orgnr = (v) => {
@@ -129,6 +149,7 @@ async function* register() {
         source: "stotteregisteret",
         funder: text(giver.navn),
         scheme: schemes.get(a.tilknyttetStoetteordning) ?? null,
+        scheme_code: a.tilknyttetStoetteordning ?? null,
         title: null,
         recipient: text(recipient.navn),
         recipient_id: id,
@@ -176,8 +197,14 @@ async function* innovasjonNorge() {
 }
 
 async function* awards() {
-  yield* register();
-  yield* innovasjonNorge();
+  const units = await companyRegister();
+  for (const source of [register(), innovasjonNorge()])
+    for await (const row of source) {
+      const unit = units.get(row.recipient_id);
+      if (unit && !unit.company) continue;
+      // Not in the register any more: closed down since the award, or a branch.
+      yield { ...row, recipient_type: unit ? "company" : "unknown", recipient_region: unit?.region ?? null };
+    }
 }
 
 export default {

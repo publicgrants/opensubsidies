@@ -7,7 +7,7 @@
  */
 import fs from "node:fs";
 import { parse } from "csv-parse";
-import { TODAY, amount, daysAgo, download, getJson, isoDate, requireColumns, statusFromDates, text } from "../lib.mjs";
+import { TODAY, amount, daysAgo, download, getJson, isoDate, prose, requireColumns, statusFromDates, text } from "../lib.mjs";
 
 const CALLS = "https://data.vinnova.se/api/ansokningsomgangar"; // + /date: changed since then
 const SWECRIS = "https://swecris-api.vr.se/v1";
@@ -21,13 +21,15 @@ async function* grants() {
     const closes = isoDate(c.Stangningsdatum);
     if (!c.Webbsida || !closes || closes < TODAY) continue; // Webbsida = shown on vinnova.se
     const link = c.LankLista.find((l) => /ansok\.vinnova\.se/.test(l.URL)) ?? c.LankLista[0];
-    const english = (en, sv) => text(en && en !== "x" ? en : sv, 600);
+    // "x" stands for "not translated".
+    const english = [c.TitelEngelska, c.BeskrivningEngelska].every((s) => (text(s) ?? "x") !== "x");
     yield {
       native: c.Diarienummer,
       source: "vinnova",
       funder: "Vinnova",
-      title: english(c.TitelEngelska, c.Titel),
-      summary: english(c.BeskrivningEngelska, c.Beskrivning),
+      title: text(english ? c.TitelEngelska : c.Titel),
+      lang: english ? "en" : "sv",
+      ...prose(english ? c.BeskrivningEngelska : c.Beskrivning),
       url: link?.URL ?? "https://www.vinnova.se/en/apply-for-funding/find-the-right-funding/",
       status: statusFromDates(opens, closes),
       opens_at: opens,

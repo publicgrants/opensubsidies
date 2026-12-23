@@ -20,9 +20,8 @@ money given to companies) for whogotgrants.com. One job per country and feed,
 
 The schedules do nothing until all of this is in place:
 
-1. A D1 database with the tables in `schema.sql`. They must not clash with
-   tables that are already there: `CREATE TABLE IF NOT EXISTS` skips an
-   existing `grants` table silently, and every load would then fail.
+1. An empty D1 database with `schema.sql` applied, then `../api/sql/search.sql`
+   if the API is in use.
 2. Repository variable `REGISTRY_DB_ID`: that database's id.
 3. Repository secrets `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and `CLOUDFLARE_ACCOUNT_ID`.
 4. One manual run per workflow with "Write to the database" ticked, to fill the tables.
@@ -39,6 +38,21 @@ npm test
 node run.mjs US grants                  # fetch, check and report; writes nothing
 node run.mjs US grants --out us.jsonl   # also save the rows to a file
 ```
+
+## The data
+
+`schema.sql` explains every column. Worth knowing:
+
+- `scheme_code` ties awards to the call or programme they came from, for the EU,
+  the US and Spain.
+- `amount_eur` uses the European Central Bank's average for the award's year.
+  The running year uses last year's average until its own is out in January.
+- `recipient_key` is the same for a company in every source that gives its
+  number. Without a number it is made from the name.
+- `recipients` has one row per company and is updated by every awards run,
+  before the run is recorded in `refresh_runs`.
+- `funders`, `funder_names`, `grant_texts` and the `funder_id` columns are not
+  filled by these jobs.
 
 ## When a run fails
 
@@ -57,8 +71,8 @@ Run the job again: it writes only what is still missing.
 - Canada: the grants list is from July 2025 and has no deadlines.
 - Spain: calls registered in the last 45 days, awards from the last 90.
 - United States: awards arrive in USAspending months late.
-- Norway: awards go to anyone with an organisation number, so some recipients
-  are associations or public bodies.
+- Norway: associations and public bodies are left out by legal form. Recipients
+  that are no longer in the company register have `recipient_type` unknown.
 - Canada: some departments report an agreement twice under different numbers.
   The clear cases are merged; perhaps 0.5% of the total is still counted twice.
 - Australia is left out: GrantConnect blocks cloud servers.

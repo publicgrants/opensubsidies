@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import { parse } from "csv-parse";
-import { amount, download, getJson, isoDate, requireColumns, sheetRows, shortHash, slug, text } from "../lib.mjs";
+import { amount, download, getJson, isoDate, prose, requireColumns, sheetRows, shortHash, slug, text } from "../lib.mjs";
 
 const CKAN = "https://open.canada.ca/data/en/api/3/action";
 const FINDER = "4e75337e-70d0-4ed7-92d1-3b85192ec6b1";
@@ -31,10 +31,10 @@ async function* grants() {
     checked = true;
     const title = text(r["Title - English"]);
     const short = text(r["Short Description - English"]) ?? "";
-    const summary = text(r["Long Description - English"], 600);
+    const about = prose(r["Long Description - English"]);
     const funder = text(r["Organization - English"]);
     if (!title || title === "Titre - Anglais" || !funder) continue;
-    if (!MONEY.test(`${title} ${short} ${summary}`) || NOT_GRANT.test(`${title} ${short}`)) continue;
+    if (!MONEY.test(`${title} ${short} ${about.summary}`) || NOT_GRANT.test(`${title} ${short}`)) continue;
     const native = `${slug(title).slice(0, 60)}-${shortHash(title, funder).slice(0, 6)}`;
     if (seen.has(native)) continue;
     seen.add(native);
@@ -43,7 +43,9 @@ async function* grants() {
       source: "business-benefits-finder",
       funder: funder.replace(/^Government of Canada, /, ""),
       title,
-      summary,
+      lang: "en",
+      ...about,
+      applicants: ["company"], // the finder lists programs for businesses only
       url: text(r["Organization URL - English"]),
       status: "unknown",
       opens_at: null,

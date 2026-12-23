@@ -5,11 +5,21 @@
  * Awards: Innovate UK's list of funded projects, companies only. The UK subsidy
  * database would add more, but refuses automated downloads.
  */
-import { amount, download, getText, isoDate, requireColumns, sheetRows, slug, statusFromDates, text } from "../lib.mjs";
+import { amount, download, getText, isoDate, prose, requireColumns, sheetRows, slug, statusFromDates, text } from "../lib.mjs";
 
 const FIND = "https://www.find-government-grants.service.gov.uk";
 const UKRI = "https://www.ukri.org/opportunity/";
 const PROJECTS = "https://www.ukri.org/publications/innovate-uk-funded-projects-since-2004/";
+
+const UKRI_NAME = "UK Research and Innovation";
+
+/** Joint calls list up to nine funders. The umbrella body leads when it is one of them. */
+export function leadFunder(html) {
+  const all = text(html)?.replace(/ ,/g, ",") ?? UKRI_NAME;
+  const linked = [...(html ?? "").matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/g)].map((m) => text(m[1]));
+  if (!linked.length || all === linked[0]) return { funder: all, all: null };
+  return { funder: all.includes(UKRI_NAME) ? UKRI_NAME : linked[0], all };
+}
 
 export function ukriOpportunities(html) {
   const rows = [];
@@ -21,12 +31,16 @@ export function ukriOpportunities(html) {
     const date = (label) => isoDate(field(label)?.match(/datetime="([^"]+)"/)?.[1]);
     const status = text(field("Opportunity status"))?.toLowerCase();
     const closes = date("Closing date");
+    const { funder, all } = leadFunder(field("Funders"));
+    const about = block.match(/<div class="entry-content">([\s\S]*?)<\/div>/)?.[1];
     rows.push({
       native: link[2],
       source: "ukri",
-      funder: text(field("Funders")) ?? "UK Research and Innovation",
+      funder,
       title: text(link[3]),
-      summary: text(block.match(/<div class="entry-content">([\s\S]*?)<\/div>/)?.[1], 600),
+      lang: "en",
+      summary: text(about, 600),
+      description: text(all ? `${about ?? ""} Funders: ${all}.` : about),
       url: link[1],
       status: status === "upcoming" ? "forthcoming" : statusFromDates(date("Opening date"), closes),
       opens_at: date("Opening date"),
@@ -39,6 +53,11 @@ export function ukriOpportunities(html) {
   }
   return rows;
 }
+
+const APPLICANTS = {
+  "Private Sector": ["company"], "Public Sector": ["public"], "Local authority": ["public"],
+  "Non-profit": ["nonprofit"], "Personal / Individual": ["person"],
+};
 
 async function* grants() {
   const titles = new Set();
@@ -71,7 +90,9 @@ async function* grants() {
       source: "find-a-grant",
       funder: text(g.grantFunder),
       title: text(g.grantName),
-      summary: text(g.grantShortDescription, 600),
+      lang: "en",
+      ...prose(g.grantShortDescription),
+      applicants: (g.grantApplicantType ?? []).flatMap((t) => APPLICANTS[t] ?? []),
       url: `${FIND}/grants/${g.label}`,
       status,
       opens_at: opens,

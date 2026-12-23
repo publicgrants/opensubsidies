@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import { parseArgs } from "node:util";
 import { daysAgo } from "./lib.mjs";
+import { loadRates } from "./rates.mjs";
 import { d1, save, toRecord } from "./store.mjs";
 
 const COUNTRIES = ["NO", "SE", "GB", "EU", "US", "ES", "CA"];
@@ -37,9 +38,16 @@ if (values.load) {
 const job = (await import(`./countries/${country.toLowerCase()}.mjs`)).default[feed];
 const since = values.since ?? (job.windowDays ? daysAgo(job.windowDays) : null);
 
+const found = [];
+for await (const row of job.run({ since })) found.push(row);
+const rates = new Map();
+if (feed === "awards")
+  for (const currency of new Set(found.map((r) => r.currency)))
+    if (currency !== "EUR") rates.set(currency, await loadRates(currency));
+
 const records = new Map();
-for await (const row of job.run({ since })) {
-  const record = toRecord(feed, country, row);
+for (const row of found) {
+  const record = toRecord(feed, country, row, rates);
   if (records.has(record.id)) throw new Error(`Two rows with the id ${record.id}`);
   records.set(record.id, record);
 }
@@ -61,7 +69,7 @@ if (rows.length < job.min) throw new Error(`Only ${rows.length} rows; expected a
 if (db) {
   // A window is not a full list, so nothing can be concluded from what it lacks.
   const snapshot = new Set(job.windowDays ? [] : rows.map((r) => r.source).filter((s) => s !== "fts"));
-  const result = await save(db, { feed, country, records: rows, snapshot, now: new Date().toISOString() });
+  const result = await save(db, { feed, country, records: rows, snapshot, rates, now: new Date().toISOString() });
   report.push("", `Database: ${result.known.toLocaleString("en")} rows before, ${result.changed.toLocaleString("en")} written, ` +
     `${result.gone.toLocaleString("en")} ${feed === "awards" ? "deleted" : "closed"}.`);
 } else report.push("", "Test run: nothing was written to the database.");

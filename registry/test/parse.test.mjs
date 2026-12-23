@@ -4,8 +4,8 @@ import { TODAY, amount, isoDate, text } from "../lib.mjs";
 import { currentAgreements } from "../countries/ca.mjs";
 import { company } from "../countries/es.mjs";
 import { companyId, topic } from "../countries/eu.mjs";
-import { ukriOpportunities } from "../countries/gb.mjs";
-import { schemeLine, schemeSummary } from "../countries/no.mjs";
+import { leadFunder, ukriOpportunities } from "../countries/gb.mjs";
+import { schemeDescription, schemeLine } from "../countries/no.mjs";
 import { opportunity } from "../countries/us.mjs";
 
 const nextYear = String(Number(TODAY.slice(0, 4)) + 1);
@@ -80,8 +80,16 @@ test("EU: VAT numbers become national company numbers where they contain one", (
     ["923609016", "556464-6874", "A08930711", "DE343733523", null, null]);
 });
 
-test("Norway: the summary comes from the page's structured data", () => {
+test("Norway: the description comes from the page's structured data", () => {
   const html = `<script type="application/ld+json">[{"@type":"BreadcrumbList"},{"@type":"GovernmentService","description":"Støtte til forprosjekter."}]</script>`;
-  assert.equal(schemeSummary(html), "Støtte til forprosjekter.");
-  assert.equal(schemeSummary("<p></p>"), null);
+  assert.equal(schemeDescription(html), "Støtte til forprosjekter.");
+  assert.equal(schemeDescription("<p></p>"), null);
+});
+
+test("UKRI: a joint call has one lead funder", () => {
+  const a = (name) => `<a href="#">${name}</a>`;
+  assert.deepEqual(leadFunder(a("Innovate UK")), { funder: "Innovate UK", all: null });
+  assert.deepEqual(leadFunder(`${a("AHRC")} , ${a("MRC")}`), { funder: "AHRC", all: "AHRC, MRC" });
+  assert.equal(leadFunder(`${a("AHRC")} , ${a("UK Research and Innovation")}`).funder, "UK Research and Innovation");
+  assert.equal(leadFunder(null).funder, "UK Research and Innovation");
 });

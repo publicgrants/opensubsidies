@@ -5,7 +5,7 @@
  * It holds about 7 million awards, so each run reads a recent window. The
  * operator asks for moderate use of the API: requests are few and large.
  */
-import { TODAY, amount, getJson, isoDate, mapLimit, statusFromDates, text } from "../lib.mjs";
+import { TODAY, amount, getJson, isoDate, mapLimit, prose, statusFromDates, text } from "../lib.mjs";
 
 const API = "https://www.infosubvenciones.es/bdnstrans/api";
 const PORTAL = "https://www.infosubvenciones.es/bdnstrans/GE/es";
@@ -25,6 +25,16 @@ async function* pages(kind, since, pageSize, extra = "") {
   }
 }
 
+/** Who can apply, from the register's own (long) descriptions of the four groups. */
+export function applicants(groups) {
+  return (groups ?? []).flatMap(({ descripcion: d }) => {
+    if (/^(PYME|GRAN EMPRESA)/i.test(d)) return ["company"];
+    if (/^PERSONAS F.SICAS QUE NO/i.test(d)) return ["person"];
+    if (/^PERSONAS JUR.DICAS QUE NO/i.test(d)) return ["nonprofit", "public"];
+    return [];
+  });
+}
+
 const organ = (o) => text([o.nivel3, o.nivel2].filter(Boolean).join(", "));
 
 async function* grants({ since }) {
@@ -42,8 +52,11 @@ async function* grants({ since }) {
       native: c.codigoBDNS,
       source: "bdns",
       funder: organ(c.organo),
+      scheme_code: c.codigoBDNS,
       title: text(c.descripcion),
-      summary: text([c.descripcionFinalidad, c.descripcionBasesReguladoras].filter(Boolean).join(". "), 600),
+      lang: "es",
+      ...prose([c.descripcionFinalidad, c.descripcionBasesReguladoras].filter(Boolean).join(". ")),
+      applicants: applicants(c.tiposBeneficiarios),
       url: `${PORTAL}/convocatoria/${c.codigoBDNS}`,
       status: statusFromDates(opens, closes),
       opens_at: opens,
@@ -73,6 +86,7 @@ async function* awards({ since }) {
       source: "bdns",
       funder: text(a.convocante),
       scheme: text(a.convocatoria, 300),
+      scheme_code: a.numeroConvocatoria ? String(a.numeroConvocatoria) : null,
       title: null,
       recipient: who[1],
       recipient_id: who[0],
