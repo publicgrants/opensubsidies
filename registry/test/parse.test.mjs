@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { TODAY, amount, isoDate, text } from "../lib.mjs";
+import { company } from "../countries/es.mjs";
+import { topic } from "../countries/eu.mjs";
+import { ukriOpportunities } from "../countries/gb.mjs";
+import { schemeLine } from "../countries/no.mjs";
+import { opportunity } from "../countries/us.mjs";
+
+const nextYear = String(Number(TODAY.slice(0, 4)) + 1);
+
+test("text strips HTML, also when it is escaped twice, and keeps a bare <", () => {
+  assert.equal(text("&amp;lt;p&amp;gt;R&amp;amp;D &pound;5&nbsp;m&amp;lt;/p&amp;gt;"), "R&D £5 m");
+  assert.equal(text("firms with < 50 staff"), "firms with < 50 staff");
+  assert.equal(text("  <br/> "), null);
+  assert.equal(text("one two three", 9), "one two…");
+});
+
+test("amounts and dates", () => {
+  assert.equal(amount("£1,400,000"), 1400000);
+  assert.equal(amount("0"), null);
+  assert.equal(amount(""), null);
+  assert.equal(isoDate("2026-03-24T00:00:00.000+0000"), "2026-03-24");
+  assert.equal(isoDate("1800-01-01"), null);
+});
+
+test("Spain: companies in, people and public bodies out", () => {
+  assert.deepEqual(company("B17637828 - PORINOX SL"), ["B17637828", "PORINOX SL"]);
+  assert.deepEqual(company("B71315279 TANTATIC SL"), ["B71315279", "TANTATIC SL"]);
+  assert.equal(company("***4248** JAIME ARBELOA"), null);
+  assert.equal(company("P0801500J AJUNTAMENT DE BADALONA"), null);
+});
+
+test("Norway: grants in, loans out", () => {
+  const line = (facts) => `- [Støtte](https://virkely.no/stotteordninger/enova/stotte): ${facts}`;
+  const row = schemeLine(line("Tilskudd, 2 000–50 000 kr, Frist 1. februar 2027"), "Enova");
+  assert.deepEqual([row.native, row.min_amount, row.max_amount, row.closes_at], ["enova/stotte", 2000, 50000, "2027-02-01"]);
+  assert.equal(schemeLine(line("Lån, Inntil 90 000 kr, Løpende"), "Enova"), null);
+});
+
+test("US: closed opportunities are dropped, forecasts kept", () => {
+  const xml = (close) => `<OpportunityID>1</OpportunityID><OpportunityTitle>A &amp;amp; B</OpportunityTitle>
+<AgencyName>NIH</AgencyName><${close}>0301${nextYear}</${close}><AwardCeiling>0</AwardCeiling>`;
+  assert.equal(opportunity(xml("CloseDate").replace(nextYear, "2014"), false), null);
+  const row = opportunity(xml("EstimatedSynopsisCloseDate"), true);
+  assert.deepEqual([row.title, row.status, row.closes_at, row.max_amount], ["A & B", "forthcoming", `${nextYear}-03-01`, null]);
+});
+
+test("EU: next deadline is used, passed calls are dropped", () => {
+  const meta = (dates) => ({ type: ["1"], identifier: ["LIFE-1"], title: ["T"], status: ["31094502"], deadlineDate: dates,
+    budgetOverview: ['{"budgetTopicActionMap":{"1":[{"action":"LIFE-1 - Grants","minContribution":1,"maxContribution":4,"budgetYearMap":{"2026":"10","2027":"5"}},{"action":"LIFE-10 - Grants","budgetYearMap":{"2026":"99"}}]}}'] });
+  assert.equal(topic(meta(["2020-01-01"]), "u"), null);
+  const row = topic(meta(["2020-01-01", `${nextYear}-01-01`, `${nextYear}-06-01`]), "u");
+  assert.deepEqual([row.closes_at, row.budget, row.max_amount, row.funder], [`${nextYear}-01-01`, 15, 4, "LIFE"]);
+});
+
+test("UK: a UKRI listing card", () => {
+  const [row] = ukriOpportunities(`<div id="post-1" class="x"><h3><a class="l" href="https://www.ukri.org/opportunity/a-call/" rel="bookmark">A call</a></h3>
+<div class="entry-content"><p>Text</p></div><dl><dt class="h">Opportunity status: </dt><dd class="c"><span>Open</span></dd>
+<dt>Funders: </dt><dd><a>Innovate UK</a></dd><dt>Total fund: </dt><dd>&pound;1,400,000</dd>
+<dt>Closing date: </dt><dd><time datetime="${nextYear}-04-27T11:00:00">27 April</time></dd></dl></div>`);
+  assert.deepEqual([row.native, row.funder, row.budget, row.closes_at, row.status], ["a-call", "Innovate UK", 1400000, `${nextYear}-04-27`, "open"]);
+});

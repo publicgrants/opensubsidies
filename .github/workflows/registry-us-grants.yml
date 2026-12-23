@@ -1,0 +1,30 @@
+name: United States grants
+
+on:
+  schedule:
+    - cron: "30 11 * * *" # daily, 11:30 UTC, after Grants.gov has published the day's file
+  workflow_dispatch:
+    inputs:
+      load:
+        description: Write to the database (off = test run)
+        type: boolean
+        default: false
+      since:
+        description: "Read back to this date, YYYY-MM-DD (no effect here: the source is always read in full)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: write # only to keep the schedule alive
+
+jobs:
+  refresh:
+    if: github.event_name != 'schedule' || vars.REGISTRY_SCHEDULES == 'on'
+    uses: ./.github/workflows/registry-refresh.yml
+    with:
+      country: US
+      feed: grants
+      load: ${{ github.event_name == 'schedule' || inputs.load }}
+      since: ${{ inputs.since || '' }}
+    secrets: inherit

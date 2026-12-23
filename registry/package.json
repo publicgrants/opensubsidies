@@ -1,0 +1,16 @@
+{
+  "name": "whogotgrants-registry",
+  "version": "0.1.0",
+  "description": "Scheduled refreshes of grant schemes and grants paid to companies, per country, for whogotgrants.com.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "refresh": "node run.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "csv-parse": "^7.0.3",
+    "exceljs": "^4.4.0"
+  }
+}
