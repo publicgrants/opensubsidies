@@ -1,0 +1,12 @@
+{
+  "name": "whogotgrants-articles",
+  "version": "0.1.0",
+  "description": "Fills figures into whogotgrants.com articles and checks each article before it is published.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "check": "node check.mjs",
+    "test": "node --test"
+  }
+}
