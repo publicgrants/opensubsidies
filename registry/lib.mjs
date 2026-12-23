@@ -16,6 +16,25 @@ export function daysAgo(n) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Per server: requests, trouble (retries) and the pause between requests. The logbook keeps it. */
+export const hosts = {};
+const nextTurn = {};
+
+/** @param pace  server → milliseconds between two requests, learned from earlier runs */
+export function setPace(pace) {
+  for (const [host, delay] of Object.entries(pace)) hosts[host] = { calls: 0, trouble: 0, delay };
+}
+
+async function turn(url) {
+  const { host } = new URL(url);
+  const entry = (hosts[host] ??= { calls: 0, trouble: 0, delay: 0 });
+  entry.calls++;
+  const wait = (nextTurn[host] ?? 0) - Date.now();
+  nextTurn[host] = Date.now() + Math.max(wait, 0) + entry.delay;
+  if (wait > 0) await sleep(wait);
+  return entry;
+}
+
 /**
  * fetch() with retries. Client errors other than 429 fail at once. `read` turns
  * the response into the result, so that a bad or broken-off body is retried too.
@@ -23,6 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function request(url, init = {}, { timeout = 120_000, attempts = 5 } = {}, read = (res) => res) {
   for (let attempt = 1; ; attempt++) {
     let error;
+    const server = await turn(url);
     try {
       const res = await fetch(url, {
         ...init,
@@ -31,11 +51,13 @@ async function request(url, init = {}, { timeout = 120_000, attempts = 5 } = {},
       });
       if (res.ok) return await read(res);
       error = new Error(`HTTP ${res.status} from ${url}`);
+      if (res.status === 403) server.trouble++; // how some firewalls say "too fast"
       if (res.status < 500 && res.status !== 429) throw Object.assign(error, { final: true });
     } catch (err) {
-      if (err.final || attempt === attempts) throw err;
+      if (err.final) throw err;
       error = err;
     }
+    server.trouble++;
     if (attempt === attempts) throw error;
     await sleep(3000 * 2 ** attempt);
   }

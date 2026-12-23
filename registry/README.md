@@ -54,7 +54,30 @@ node run.mjs US grants --out us.jsonl   # also save the rows to a file
 - `funders`, `funder_names`, `grant_texts` and the `funder_id` columns are not
   filled by these jobs.
 
+## How the jobs learn
+
+**From run to run, by themselves.** Every load writes a row to the logbook, the
+table `run_log`, and the next run reads the earlier ones first (`journal.mjs`):
+
+- After three good runs it knows what the source normally looks like. It stops
+  before writing when rows, filled-in columns or typical amounts are far off.
+- It asks a server more slowly after trouble, and faster again after five calm runs.
+- A window reaches back to the last run that worked, so missed runs leave no gap.
+
+A one-time run with a `since` date does not count as normal. When unusual data is
+right, run the workflow with "Write although the data looks unusual": that run
+becomes the new normal.
+
+**From problem to problem, in writing.** `lessons/` says per country what went wrong,
+what did not help, what works and what guards against it now. `REVIEW.md` is the
+routine in which Claude goes through the logbook and the failures, repairs the job
+and adds the lesson, as a pull request.
+
 ## When a run fails
+
+The first failure opens an issue with the error, what the logbook knows about it and
+the country's lessons. Later failures are added to it, and the first run that works
+closes it.
 
 A run writes only after the whole source has been read and checked. It stops,
 and leaves the data as it was, when a source returns far fewer rows than usual,
