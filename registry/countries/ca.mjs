@@ -56,32 +56,56 @@ async function* grants() {
   }
 }
 
+/**
+ * One row per agreement, with its latest total. Every amendment is a new row,
+ * and many departments give it a new reference number too, so rows are matched
+ * on the agreement number and the recipient. The key is the first row's
+ * reference, which stays the same when an amendment arrives.
+ */
+export function currentAgreements(rows) {
+  const n = (r) => Number(r.amendment_number) || 0;
+  const name = (r) => (r.recipient_legal_name ?? "").split("|")[0].toLowerCase().replace(/[^\p{L}\d]/gu, "");
+  const agreements = Map.groupBy(rows, (r) =>
+    r.agreement_number?.trim() ? `${r.owner_org}|${r.agreement_number.trim()}|${name(r)}` : `${r.owner_org}#${r.ref_number}`);
+  const result = new Map();
+  for (const group of agreements.values()) {
+    group.sort((a, b) => n(a) - n(b) || (a.amendment_date ?? "").localeCompare(b.amendment_date ?? "") ||
+      a.ref_number.localeCompare(b.ref_number));
+    // Without amendments, different amounts are separate parts of one agreement, and equal ones are repeats.
+    const parts = n(group.at(-1)) > 0 ? [group] : [...Map.groupBy(group, (r) => Number(r.agreement_value)).values()];
+    for (const part of parts) {
+      let key = `${part[0].owner_org}-${part[0].ref_number}`;
+      // A few departments reuse a reference number for another recipient.
+      for (let i = 2; result.has(key); i++) key = `${part[0].owner_org}-${part[0].ref_number}-${i}`;
+      result.set(key, { key, row: part.at(-1) });
+    }
+  }
+  return [...result.values()];
+}
+
 async function* awards() {
   // The whole file is 2.5 GB. The search API is no alternative: it gives 1,000 rows at a time.
   const file = await download(AWARDS, "awards.csv");
   const csv = parse({ columns: true, bom: true, relax_quotes: true, relax_column_count: true });
-  // Every amendment is a new row with the agreement's new total: keep the last.
-  const latest = new Map();
+  const rows = [];
   let checked = false;
   for await (const r of fs.createReadStream(file).pipe(csv)) {
     if (!checked)
-      requireColumns(r, ["ref_number", "amendment_number", "recipient_type", "agreement_type", "agreement_value",
-        "recipient_legal_name", "owner_org"], "Canada grants and contributions");
+      requireColumns(r, ["ref_number", "amendment_number", "amendment_date", "agreement_number", "recipient_type",
+        "agreement_type", "agreement_value", "recipient_legal_name", "owner_org"], "Canada grants and contributions");
     checked = true;
-    if (r.recipient_type !== "F") continue; // F = for-profit
-    const key = `${r.owner_org}-${r.ref_number}`;
-    const known = latest.get(key);
-    if (known && Number(r.amendment_number) < Number(known.amendment_number)) continue;
-    const { amendment_number, agreement_type, recipient_legal_name, recipient_business_number, recipient_country,
-      prog_name_en, agreement_title_en, agreement_value, agreement_start_date, owner_org, owner_org_title, ref_number } = r;
-    latest.set(key, { amendment_number, agreement_type, recipient_legal_name, recipient_business_number,
-      recipient_country, prog_name_en, agreement_title_en, agreement_value, agreement_start_date, owner_org,
-      owner_org_title, ref_number });
+    if (r.recipient_type !== "F" || !["G", "C"].includes(r.agreement_type)) continue; // F = for-profit
+    const { ref_number, amendment_number, amendment_date, agreement_number, recipient_legal_name,
+      recipient_business_number, recipient_country, prog_name_en, agreement_title_en, agreement_value,
+      agreement_start_date, owner_org, owner_org_title } = r;
+    rows.push({ ref_number, amendment_number, amendment_date, agreement_number, recipient_legal_name,
+      recipient_business_number, recipient_country, prog_name_en, agreement_title_en, agreement_value,
+      agreement_start_date, owner_org, owner_org_title });
   }
-  for (const [key, r] of latest) {
+  for (const { key, row: r } of currentAgreements(rows)) {
     const value = amount(r.agreement_value);
     const recipient = text(r.recipient_legal_name?.split("|")[0]);
-    if (!value || !recipient || !["G", "C"].includes(r.agreement_type)) continue;
+    if (!value || !recipient) continue;
     yield {
       native: key,
       source: "proactive-disclosure",

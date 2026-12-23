@@ -104,6 +104,20 @@ const csv = { columns: true, delimiter: ";", bom: true, relax_quotes: true, rela
 // CORDIS has Greece and the UK under their EU codes.
 const CORDIS_COUNTRY = { EL: "GR", UK: "GB" };
 
+/**
+ * The national company number where the VAT number contains it, so a company is
+ * the same one here and in its own country's awards. Otherwise the VAT number.
+ */
+export function companyId(vat) {
+  const v = (vat ?? "").toUpperCase().replace(/[^A-Z\d]/g, "");
+  const no = v.match(/^NO(\d{9})(M[VW]A)?$/);
+  if (no) return no[1];
+  const se = v.match(/^SE(\d{6})(\d{4})(\d\d)?$/);
+  if (se) return `${se[1]}-${se[2]}`;
+  const es = v.match(/^ES([A-Z\d]{9})$/);
+  return es ? es[1] : v || null;
+}
+
 async function* cordis(name, url) {
   const zip = await download(url, `${name}.zip`);
   const projects = new Map();
@@ -121,6 +135,7 @@ async function* cordis(name, url) {
       known.amount += value;
       continue;
     }
+    const country = o.country.split(";")[0]; // a few rows list two
     const [signed, title, scheme] = projects.get(o.projectID) ?? [];
     rows.set(key, {
       native: key,
@@ -129,8 +144,8 @@ async function* cordis(name, url) {
       scheme: scheme || null,
       title: title ?? null,
       recipient: text(o.name),
-      recipient_id: o.vatNumber || null,
-      recipient_country: CORDIS_COUNTRY[o.country] ?? (o.country || null),
+      recipient_id: companyId(o.vatNumber),
+      recipient_country: CORDIS_COUNTRY[country] ?? (country || null),
       amount: value,
       currency: "EUR",
       awarded_at: signed ?? null,
@@ -189,7 +204,7 @@ async function* transparencySystem() {
       scheme: null,
       title: text(r[FTS.subject], 300),
       recipient,
-      recipient_id: vat,
+      recipient_id: companyId(vat),
       recipient_country: countryCodes.get(r[FTS.country]) ?? null,
       amount: value,
       currency: "EUR",
